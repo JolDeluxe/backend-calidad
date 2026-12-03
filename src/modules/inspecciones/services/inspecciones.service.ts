@@ -1972,7 +1972,14 @@ export class InspeccionesService {
           select: { id: true, codigo: true, nombre: true },
         },
         terminal: {
-          select: { id: true, nombre: true },
+          select: {
+            id: true,
+            nombre: true,
+            departamentos: {
+              where: { activo: true },
+              select: { departamentoId: true },
+            },
+          },
         },
       },
     },
@@ -2005,14 +2012,47 @@ export class InspeccionesService {
       usuariosEliminadores.map((u) => [u.id, u.nombre || u.usuario])
     );
 
+    // Mapa dinámico departamentoId -> nombre de terminal multidepartamento (para registros legacy o históricos)
+    const mapDeptoATerminalMulti = new Map<number, string>();
+    if (detalles.length > 0) {
+      const terminalesActivas = await prisma.terminal.findMany({
+        where: { estado: "ACTIVO" },
+        select: {
+          nombre: true,
+          departamentos: {
+            where: { activo: true },
+            select: { departamentoId: true },
+          },
+        },
+      });
+      for (const term of terminalesActivas) {
+        if (term.departamentos.length >= 2) {
+          for (const td of term.departamentos) {
+            mapDeptoATerminalMulti.set(td.departamentoId, term.nombre);
+          }
+        }
+      }
+    }
+
     return detalles.map((d) => {
       const deptoAuditoriaNombre = d.inspeccion.departamentoAuditoria.nombre;
       const defDeptoNombre = d.departamentoResponsable.nombre;
       const terminalNombre =
         d.inspeccion.terminalTexto ?? d.inspeccion.terminal?.nombre ?? null;
+      const esTerminalMulti =
+        (Array.isArray(d.inspeccion.terminal?.departamentos) &&
+          d.inspeccion.terminal.departamentos.length >= 2) ||
+        (Array.isArray(d.inspeccion.departamentosTerminalSnapshot) &&
+          d.inspeccion.departamentosTerminalSnapshot.length >= 2);
+      const terminalMultiDeptoNombre =
+        d.inspeccion.terminalId == null
+          ? mapDeptoATerminalMulti.get(d.inspeccion.departamentoAuditoriaId)
+          : undefined;
       const lugarDeteccion =
-        d.lugarDeteccionTexto ??
-        d.inspeccion.lugarDeteccionTexto ??
+        (esTerminalMulti && terminalNombre) ||
+        terminalMultiDeptoNombre ||
+        d.lugarDeteccionTexto ||
+        d.inspeccion.lugarDeteccionTexto ||
         deptoAuditoriaNombre;
       const esDeptoExterno =
         typeof d.esDeptoExterno === "boolean"

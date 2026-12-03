@@ -204,6 +204,56 @@ router.get(
 );
 
 /**
+ * Listado de terminales activas que operan con 2 o más departamentos asignados.
+ * Accesible para cualquier usuario autenticado (usado en filtros de historial).
+ */
+router.get("/multidepartamento", authenticate, async (_req, res, next) => {
+  try {
+    const terminalesRaw = await prisma.terminal.findMany({
+      where: { estado: "ACTIVO" },
+      include: {
+        departamento: { select: { id: true, codigo: true, nombre: true, numeroLineas: true, estado: true } },
+        departamentos: {
+          where: { activo: true },
+          include: {
+            departamento: {
+              select: { id: true, codigo: true, nombre: true, numeroLineas: true, estado: true },
+            },
+          },
+          orderBy: [{ esPrincipal: "desc" }, { departamentoId: "asc" }],
+        },
+      },
+      orderBy: { nombre: "asc" },
+    });
+
+    const terminales = terminalesRaw
+      .map((t) => {
+        const departamentosActivos = terminalsService.extractDepartamentosActivos(t);
+        if (departamentosActivos.length < 2) {
+          return null;
+        }
+        return {
+          id: t.id,
+          nombre: t.nombre,
+          departamentosIds: departamentosActivos.map((d) => d.departamentoId),
+          departamentos: departamentosActivos.map((d) => ({
+            id: d.departamentoId,
+            codigo: d.codigo,
+            nombre: d.nombre,
+            numeroLineas: d.numeroLineas,
+            esPrincipal: d.esPrincipal,
+          })),
+        };
+      })
+      .filter((t): t is NonNullable<typeof t> => t !== null);
+
+    sendSuccess(res, terminales, "Terminales multidepartamento obtenidas exitosamente");
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
  * Listado de usuarios con rol SUPER_ADMIN activos para autorizaciones presenciales de contingencia.
  * Accesible para cualquier usuario autenticado en el sistema.
  */

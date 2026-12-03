@@ -75,27 +75,21 @@ export function resolverLugarDeteccionDefecto(
   // ¿El defecto pertenece a uno de los departamentos activos de la terminal?
   const esPropio = activosIds.has(defDeptoId);
 
-  if (esPropio) {
-    const deptoEncontrado = activos.find((d) => Number(d.departamentoId) === defDeptoId);
-    return {
-      lugarDeteccionTexto: (deptoEncontrado?.nombre || params.defectoDepartamentoNombre).trim(),
-      esDeptoExterno: false,
-    };
-  }
-
-  // Defecto externo a la terminal:
-  let lugarExterno: string;
-  if (activos.length === 1) {
-    lugarExterno = activos[0].nombre.trim();
-  } else if (activos.length >= 2) {
-    lugarExterno = params.terminalNombre.trim();
+  let lugarTexto: string;
+  if (activos.length >= 2) {
+    // En estaciones multidepartamento (ej. SIGMA), el lugar de detección siempre es la terminal
+    lugarTexto = params.terminalNombre.trim();
+  } else if (activos.length === 1) {
+    lugarTexto = activos[0].nombre.trim();
+  } else if (esPropio) {
+    lugarTexto = params.defectoDepartamentoNombre.trim();
   } else {
-    lugarExterno = (params.departamentoPrincipalNombre || params.terminalNombre || "").trim();
+    lugarTexto = (params.departamentoPrincipalNombre || params.terminalNombre || "").trim();
   }
 
   return {
-    lugarDeteccionTexto: lugarExterno,
-    esDeptoExterno: true,
+    lugarDeteccionTexto: lugarTexto,
+    esDeptoExterno: !esPropio,
   };
 }
 

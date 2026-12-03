@@ -296,9 +296,9 @@ describe("FASE 1 y FASE 2: Terminales Multidepartamento, Nombres Personalizados,
       defectoDepartamentoId: deptoPreliminares.id,
       defectoDepartamentoNombre: "PRELIMINARES",
     });
-    expect(res4.lugarDeteccionTexto).toBe("PRELIMINARES");
+    expect(res4.lugarDeteccionTexto).toBe("SIGMA");
     expect(res4.esDeptoExterno).toBe(false);
-    expect(res4.nomenclaturaTexto).toBe("DEFECTO DE PRELIMINARES ENCONTRADO EN PRELIMINARES");
+    expect(res4.nomenclaturaTexto).toBe("DEFECTO DE PRELIMINARES ENCONTRADO EN SIGMA");
 
     // Caso 5: Terminal SIGMA (BORDADO Y LÁSER + PRELIMINARES), defecto propio de BORDADO Y LÁSER
     const res5 = clasificarDefectoEnTerminal({
@@ -310,9 +310,9 @@ describe("FASE 1 y FASE 2: Terminales Multidepartamento, Nombres Personalizados,
       defectoDepartamentoId: deptoBordado.id,
       defectoDepartamentoNombre: "BORDADO Y LÁSER",
     });
-    expect(res5.lugarDeteccionTexto).toBe("BORDADO Y LÁSER");
+    expect(res5.lugarDeteccionTexto).toBe("SIGMA");
     expect(res5.esDeptoExterno).toBe(false);
-    expect(res5.nomenclaturaTexto).toBe("DEFECTO DE BORDADO Y LÁSER ENCONTRADO EN BORDADO Y LÁSER");
+    expect(res5.nomenclaturaTexto).toBe("DEFECTO DE BORDADO Y LÁSER ENCONTRADO EN SIGMA");
   });
 
   it("2. Garantiza en MySQL y en servicio que una terminal activa tenga exactamente 1 departamento principal sincronizado", async () => {
@@ -431,16 +431,16 @@ describe("FASE 1 y FASE 2: Terminales Multidepartamento, Nombres Personalizados,
 
     expect(detPrelim.defDeptoId).toBe(deptoPreliminares.id);
     expect(detPrelim.esDeptoExterno).toBe(false);
-    expect(detPrelim.lugarDeteccionTexto).toBe(deptoPreliminares.nombre);
+    expect(detPrelim.lugarDeteccionTexto).toBe(nombreSigma);
     expect(detPrelim.nomenclaturaTexto).toBe(
-      construirNomenclaturaDefecto(deptoPreliminares.nombre, deptoPreliminares.nombre)
+      construirNomenclaturaDefecto(deptoPreliminares.nombre, nombreSigma)
     );
 
     expect(detBordado.defDeptoId).toBe(deptoBordado.id);
     expect(detBordado.esDeptoExterno).toBe(false);
-    expect(detBordado.lugarDeteccionTexto).toBe(deptoBordado.nombre);
+    expect(detBordado.lugarDeteccionTexto).toBe(nombreSigma);
     expect(detBordado.nomenclaturaTexto).toBe(
-      construirNomenclaturaDefecto(deptoBordado.nombre, deptoBordado.nombre)
+      construirNomenclaturaDefecto(deptoBordado.nombre, nombreSigma)
     );
 
     expect(detCorte.defDeptoId).toBe(deptoCorte.id);
@@ -654,7 +654,7 @@ describe("FASE 1 y FASE 2: Terminales Multidepartamento, Nombres Personalizados,
     expect(cabConcDb.terminalTexto).toBe(nombreOriginal);
     expect(cabConcDb.lugarDeteccionTexto).toBe(nombreOriginal);
     expect(cabConcDb.detalles[0].nomenclaturaTexto).toBe(
-      `DEFECTO DE ${deptoBordado.nombre.toUpperCase()} ENCONTRADO EN ${deptoBordado.nombre.toUpperCase()}`
+      `DEFECTO DE ${deptoBordado.nombre.toUpperCase()} ENCONTRADO EN ${nombreOriginal.toUpperCase()}`
     );
 
     // 6. Verificar que un token emitido para un departamento que NUNCA perteneció a esa terminal (ej. MONTADO) sí sea rechazado con 403
@@ -756,14 +756,12 @@ describe("FASE 1 y FASE 2: Terminales Multidepartamento, Nombres Personalizados,
     expect(lineasCsv.length).toBeGreaterThanOrEqual(2);
 
     const headers = lineasCsv[0].split(",");
-    expect(headers.length).toBe(16);
-    expect(headers[14]).toBe('"Lugar de Detección"');
-    expect(headers[15]).toBe('"Nomenclatura"');
+    expect(headers.length).toBe(14);
+    expect(headers[1]).toBe('"Detectado en"');
+    expect(headers[2]).toBe('"Departamento"');
 
     const primeraFilaDatos = lineasCsv[1];
     expect(primeraFilaDatos).toContain(`"${nombreEstacion}"`);
-    expect(primeraFilaDatos).toContain(
-      `"DEFECTO DE ${deptoCorte.nombre.toUpperCase()} ENCONTRADO EN ${nombreEstacion.toUpperCase()}"`
-    );
+    expect(primeraFilaDatos).toContain(`"${deptoCorte.nombre}"`);
   });
 });

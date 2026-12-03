@@ -113,40 +113,42 @@ describe("Exportación y consulta con múltiples departamentos", () => {
     const headersMono = csvMono[0].split(",");
     const camposFilaMono = csvMono[1].split(",");
 
-    // 1. Exactamente 16 encabezados
-    expect(headersMono.length).toBe(16);
+    // 1. Exactamente 14 encabezados
+    expect(headersMono.length).toBe(14);
+    expect(headersMono[1]).toBe('"Detectado en"');
+    expect(headersMono[2]).toBe('"Departamento"');
     expect(headersMono[6]).toBe('"Línea"');
     expect(headersMono[7]).toBe('"Modelo"');
+    expect(headersMono[8]).toBe('"Descripción"');
+    expect(headersMono[9]).toBe('"Clave"');
+    expect(headersMono[10]).toBe('"Defecto"');
+    expect(headersMono[12]).toBe('"PRS"');
     expect(headersMono[13]).toBe('"Inspector"');
-    expect(headersMono[14]).toBe('"Lugar de Detección"');
-    expect(headersMono[15]).toBe('"Nomenclatura"');
 
-    // 2. Exactamente 16 campos en cada fila
-    expect(camposFilaMono.length).toBe(16);
-    // 7. Valor vacío "" en Línea para departamentos mono-línea
+    // 2. Exactamente 14 campos en cada fila
+    expect(camposFilaMono.length).toBe(14);
+    expect(camposFilaMono[1]).toBe('"CORTE"');
+    expect(camposFilaMono[2]).toBe('"CORTE"');
+    // Valor vacío "" en Línea para departamentos mono-línea
     expect(camposFilaMono[6]).toBe('""');
-    // 3. Posición correcta de Modelo (índice 7)
+    // Posición correcta de Modelo (índice 7)
     expect(camposFilaMono[7]).toBe('"MOD-CORTE-01"');
-    // 4. Posición correcta de Inspector (índice 13)
+    // Posición correcta de Inspector (índice 13)
     expect(camposFilaMono[13]).toBe('"JUAN PEREZ"');
-    // 5. Posición correcta de Lugar de Detección (índice 14)
-    expect(camposFilaMono[14]).toBe('"CORTE"');
-    // 6. Posición correcta de Nomenclatura (índice 15)
-    expect(camposFilaMono[15]).toBe('"DEFECTO DE CORTE ENCONTRADO EN CORTE"');
 
     // Caso B: Exportación mixta (mono-línea + multilínea)
     const csvMixto = construirBloquesCsvExportacion([filaMonoLinea, filaMultiLinea]).join("").replace(/^\uFEFF/, "").trim().split("\r\n");
     expect(csvMixto.length).toBe(3);
     const camposMixto1 = csvMixto[1].split(",");
     const camposMixto2 = csvMixto[2].split(",");
-    expect(camposMixto1.length).toBe(16);
-    expect(camposMixto2.length).toBe(16);
+    expect(camposMixto1.length).toBe(14);
+    expect(camposMixto2.length).toBe(14);
     expect(camposMixto1[6]).toBe('""');
+    expect(camposMixto2[1]).toBe('"MONTADO"');
+    expect(camposMixto2[2]).toBe('"MONTADO"');
     expect(camposMixto2[6]).toBe('"L2"');
     expect(camposMixto2[7]).toBe('"MOD-MONT-02"');
     expect(camposMixto2[13]).toBe('"MARIA LOPEZ"');
-    expect(camposMixto2[14]).toBe('"MONTADO"');
-    expect(camposMixto2[15]).toBe('"DEFECTO DE MONTADO ENCONTRADO EN MONTADO"');
   });
 
   it("H-03: Preserva y distingue departamentoResponsableId, departamentoAuditoriaId, departamentoId, departamentosIds y sus combinaciones", async () => {
