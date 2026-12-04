@@ -23,10 +23,17 @@ export class InspeccionesController {
   }
   async cancelarDetalle(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      const alcance = res.locals.alcanceHistorial as AlcanceHistorial | undefined;
+      if (alcance && !alcance.general && !req.terminal?.id) {
+        throw new ForbiddenError(
+          "Acceso denegado: requiere terminal física vinculada y activa para eliminar defectos"
+        );
+      }
       const motivoVal = req.body?.motivo !== undefined ? String(req.body.motivo).trim() : undefined;
       const resultado = await inspeccionesService.cancelarDetalleInspeccion(Number(req.params.id), {
         usuarioId: req.user!.usuarioId,
         motivo: motivoVal || "Eliminación de defecto en estación",
+        terminalPermitidaId: alcance && !alcance.general ? req.terminal!.id : undefined,
         reqInfo: reqInfoDe(req),
       });
       sendSuccess(res, resultado, "Registro de defecto eliminado exitosamente");
@@ -37,10 +44,17 @@ export class InspeccionesController {
 
   async recuperarDetalle(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      const alcance = res.locals.alcanceHistorial as AlcanceHistorial | undefined;
+      if (alcance && !alcance.general && !req.terminal?.id) {
+        throw new ForbiddenError(
+          "Acceso denegado: requiere terminal física vinculada y activa para recuperar defectos"
+        );
+      }
       const motivoVal = req.body?.motivo !== undefined ? String(req.body.motivo).trim() : undefined;
       const resultado = await inspeccionesService.recuperarDetalleInspeccion(Number(req.params.id), {
         usuarioId: req.user!.usuarioId,
         motivo: motivoVal || "Recuperación de defecto en estación",
+        terminalPermitidaId: alcance && !alcance.general ? req.terminal!.id : undefined,
         reqInfo: reqInfoDe(req),
       });
       sendSuccess(res, resultado, "Registro de defecto recuperado exitosamente");
@@ -126,11 +140,17 @@ export class InspeccionesController {
     }
 
     // 2. Rol INSPECTOR:
-    // Su departamento está determinado exclusivamente por la terminal física autenticada (puede ser multidepartamental).
+    // Su departamento y alcance están determinados exclusivamente por la terminal física autenticada.
     const deptosTerminal = alcance.departamentosAlcanceIds;
-    if (!deptosTerminal || deptosTerminal.length === 0) {
+    if (!req.terminal?.id || !deptosTerminal || deptosTerminal.length === 0) {
       throw new ForbiddenError(
-        "Acceso denegado: requiere terminal física vinculada y activa para consultar inspecciones de su departamento"
+        "Acceso denegado: requiere terminal física vinculada y activa para consultar inspecciones de su estación"
+      );
+    }
+
+    if (q.terminalId !== undefined && Number(q.terminalId) !== req.terminal.id) {
+      throw new ForbiddenError(
+        "Acceso denegado: no tiene permiso para consultar registros de otra terminal"
       );
     }
 
@@ -166,7 +186,7 @@ export class InspeccionesController {
       inspectorId: undefined, // Nunca se acota por creador: ve todos los registros de la terminal/departamento
       alcanceRestringido: undefined,
       departamentosPermitidosIds: deptosTerminal,
-      terminalId: q.terminalId,
+      terminalId: req.terminal.id,
       dia: q.dia || undefined,
       semana: q.semana,
       anioIso: q.anioIso,
@@ -235,9 +255,15 @@ export class InspeccionesController {
         throw new ForbiddenError("Acceso denegado: falta el permiso 'defectos.eliminar' para ver registros eliminados");
       }
 
+      if (!alcance.general && !req.terminal?.id) {
+        throw new ForbiddenError(
+          "Acceso denegado: requiere terminal física vinculada y activa para consultar el detalle de inspecciones"
+        );
+      }
+
       const detalle = await inspeccionesService.getDetalleInspeccion(Number(req.params.id), {
         departamentosPermitidosIds: alcance.general ? undefined : alcance.departamentosAlcanceIds,
-        terminalPermitidaId: alcance.general ? undefined : req.terminal?.id,
+        terminalPermitidaId: alcance.general ? undefined : req.terminal!.id,
         incluirEliminados,
         incluirTrazabilidad: alcance.puedeVerTrazabilidad,
       });

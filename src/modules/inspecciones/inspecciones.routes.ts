@@ -106,6 +106,7 @@ router.get(
 router.post(
   "/detalles/:id/cancelar",
   requirePermission("defectos.eliminar"),
+  resolverAlcanceHistorial,
   validate({ params: detalleIdParamSchema, body: eliminacionLogicaSchema }),
   (req, res, next) => inspeccionesController.cancelarDetalle(req, res, next)
 );
@@ -114,6 +115,7 @@ router.post(
 router.post(
   "/detalles/:id/recuperar",
   requirePermission("defectos.eliminar"),
+  resolverAlcanceHistorial,
   validate({ params: detalleIdParamSchema, body: eliminacionLogicaSchema }),
   (req, res, next) => inspeccionesController.recuperarDetalle(req, res, next)
 );

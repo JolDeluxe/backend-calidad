@@ -167,6 +167,7 @@ export interface GetInspectoresParams {
 export interface EliminacionLogicaParams {
   usuarioId: number;
   motivo?: string;
+  terminalPermitidaId?: number;
   reqInfo?: { ip?: string; userAgent?: string; method?: string; url?: string };
 }
 
@@ -496,6 +497,16 @@ export class InspeccionesService {
       throw new NotFoundError("El registro de defecto no existe o ya fue eliminado");
     }
 
+    if (
+      params.terminalPermitidaId !== undefined &&
+      (detalle.inspeccion.terminalId !== params.terminalPermitidaId ||
+        detalle.inspeccion.procedencia !== "WEB")
+    ) {
+      throw new ForbiddenError(
+        "Acceso denegado: solo puede eliminar defectos registrados desde su propia terminal"
+      );
+    }
+
     // Regla de negocio: Solo se pueden eliminar defectos de los últimos 30 días
     const fechaInspeccion = new Date(detalle.inspeccion.fechaInspeccion);
     const limite30Dias = new Date();
@@ -573,6 +584,16 @@ export class InspeccionesService {
     }
     if (detalle.inspeccion.eliminadoEn) {
       throw new BadRequestError("No es posible recuperar el defecto: la inspección asociada está eliminada");
+    }
+
+    if (
+      params.terminalPermitidaId !== undefined &&
+      (detalle.inspeccion.terminalId !== params.terminalPermitidaId ||
+        detalle.inspeccion.procedencia !== "WEB")
+    ) {
+      throw new ForbiddenError(
+        "Acceso denegado: solo puede recuperar defectos registrados desde su propia terminal"
+      );
     }
 
     return prisma.$transaction(async (tx) => {
@@ -659,6 +680,15 @@ export class InspeccionesService {
 
     if (!inspeccion) {
       throw new NotFoundError("La inspección no existe o no está disponible para su consulta");
+    }
+
+    if (
+      opts.terminalPermitidaId !== undefined &&
+      (inspeccion.terminalId !== opts.terminalPermitidaId || inspeccion.procedencia !== "WEB")
+    ) {
+      throw new ForbiddenError(
+        "Acceso denegado: no tiene permiso para consultar registros de otra terminal o históricos"
+      );
     }
 
     if (
@@ -1461,7 +1491,7 @@ export class InspeccionesService {
         const terminalParaCaptura = {
           ...terminal,
           nombre: tokenPayload.terminalNombre || terminal.nombre,
-          departamentoId: terminal.departamentoId,
+          departamentoId: tokenPayload.departamentoId || terminal.departamentoId,
           departamentosIds: configTerminalCambioMientrasOffline
             ? Array.from(new Set([...activosActualesIds, ...tokenDeptosIds]))
             : Array.from(activosActualesIds),
@@ -1895,6 +1925,10 @@ export class InspeccionesService {
 
     if (params.terminalId) {
       (where.inspeccion as any).terminalId = params.terminalId;
+      (where.inspeccion as any).procedencia = "WEB";
+      if (!params.soloEliminados) {
+        (where.inspeccion as any).eliminadoEn = null;
+      }
     }
 
     // 3. Filtro temporal con intervalos semiabiertos [inicioUtc, finUtc) en America/Mexico_City

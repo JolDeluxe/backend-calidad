@@ -204,6 +204,62 @@ router.get(
 );
 
 /**
+ * Listado de todas las terminales activas con sus departamentos asignados.
+ * Accesible para cualquier usuario autenticado (usado en selector de estación en Captura).
+ */
+router.get(
+  "/catalogo-activas",
+  authenticate,
+  requireRole(["SUPER_ADMIN", "ADMIN", "COORD"]),
+  async (_req, res, next) => {
+  try {
+    const terminalesRaw = await prisma.terminal.findMany({
+      where: { estado: "ACTIVO" },
+      include: {
+        departamento: { select: { id: true, codigo: true, nombre: true, numeroLineas: true, estado: true } },
+        departamentos: {
+          where: { activo: true },
+          include: {
+            departamento: {
+              select: { id: true, codigo: true, nombre: true, numeroLineas: true, estado: true },
+            },
+          },
+          orderBy: [{ esPrincipal: "desc" }, { departamentoId: "asc" }],
+        },
+      },
+      orderBy: { nombre: "asc" },
+    });
+
+    const terminales = terminalesRaw.map((t) => {
+      const departamentosActivos = terminalsService.extractDepartamentosActivos(t);
+      const lugarDeteccion = resolverLugarDeteccionTerminal({
+        terminalNombre: t.nombre,
+        departamentoPrincipalNombre: t.departamento.nombre,
+        departamentosActivos,
+      });
+      return {
+        id: t.id,
+        nombre: t.nombre,
+        lugarDeteccion,
+        departamentoPrincipalId: t.departamentoId,
+        departamentosIds: departamentosActivos.map((d) => d.departamentoId),
+        departamentos: departamentosActivos.map((d) => ({
+          id: d.departamentoId,
+          codigo: d.codigo,
+          nombre: d.nombre,
+          numeroLineas: d.numeroLineas,
+          esPrincipal: d.esPrincipal,
+        })),
+      };
+    });
+
+    sendSuccess(res, terminales, "Terminales activas obtenidas exitosamente");
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
  * Listado de terminales activas que operan con 2 o más departamentos asignados.
  * Accesible para cualquier usuario autenticado (usado en filtros de historial).
  */
