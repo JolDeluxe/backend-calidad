@@ -29,6 +29,10 @@ export const PERMISOS_SISTEMA_OFICIALES = [
   { codigo: "defectos.eliminar", nombre: "Eliminar lógicamente defectos", modulo: "defectos" },
   // Módulo Reportes y Auditoría
   { codigo: "reportes.consultar", nombre: "Consultar reportes de calidad", modulo: "reportes" },
+  { codigo: "reportes.configurar_metricas", nombre: "Configurar metas, visibilidad y orden del reporte semanal", modulo: "reportes" },
+  { codigo: "produccion_semanal.capturar", nombre: "Capturar producción semanal por departamento", modulo: "reportes" },
+  { codigo: "produccion_semanal.cerrar", nombre: "Cerrar o reabrir semana operativa de calidad", modulo: "reportes" },
+  { codigo: "produccion_semanal.corregir_cerrada", nombre: "Corregir producción en semanas cerradas", modulo: "reportes" },
   { codigo: "auditoria.consultar", nombre: "Consultar bitácora de auditoría", modulo: "auditoria" },
   // Módulo Sincronización y Configuración Global
   { codigo: "sincronizacion.consultar", nombre: "Consultar estado de sincronización", modulo: "sincronizacion" },

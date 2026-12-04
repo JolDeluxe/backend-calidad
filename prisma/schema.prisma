@@ -83,6 +83,8 @@ model Departamento {
   gruposCodificacion      GrupoCodificacionDefecto[]
   matricesOrigenVisibilidad  DepartamentoVisibilidadDefecto[] @relation("MatrizOrigenDepto")
   matricesDestinoVisibilidad DepartamentoVisibilidadDefecto[] @relation("MatrizDestinoDepto")
+  produccionesSemanales      ProduccionSemanalDepartamento[]
+  configuracionesReporte     ConfiguracionReporteDeptoVigencia[]
 
   @@index([categoriaDepartamentoId])
   @@index([estado])
@@ -175,6 +177,14 @@ model Usuario {
   inspeccionesEliminadas InspeccionCabecera[] @relation("InspeccionEliminador")
   inspeccionesInspector  InspeccionCabecera[] @relation("InspeccionInspector")
   codigosRecuperacionTerminal TerminalRecuperacionCodigo[] @relation("CodigoRecuperacionCreador")
+  cierresSemanalesCreados       CierreSemanalCalidad[]              @relation("CierreSemanalCreador")
+  cierresSemanalesModificados   CierreSemanalCalidad[]              @relation("CierreSemanalActualizador")
+  cierresSemanalesCerrados      CierreSemanalCalidad[]              @relation("CierreSemanalCerrador")
+  cierresSemanalesReabiertos    CierreSemanalCalidad[]              @relation("CierreSemanalReabridor")
+  produccionesSemanalesCreadas  ProduccionSemanalDepartamento[]     @relation("ProdSemanalCreador")
+  produccionesSemanalesModif    ProduccionSemanalDepartamento[]     @relation("ProdSemanalActualizador")
+  cfgReporteVigenciasCreadas    ConfiguracionReporteDeptoVigencia[] @relation("CfgReporteCreador")
+  cfgReporteVigenciasModif      ConfiguracionReporteDeptoVigencia[] @relation("CfgReporteActualizador")
 
   @@index([rolId])
   @@index([estado])
@@ -622,6 +632,13 @@ enum ProcedenciaRegistro {
   @@map("procedencia_registro")
 }
 
+enum EstadoCierreSemanal {
+  ABIERTA
+  CERRADA
+
+  @@map("estado_cierre_semanal")
+}
+
 model InspeccionCabecera {
   id                      Int                 @id @default(autoincrement())
   folio                   String              @unique @db.VarChar(30)
@@ -843,6 +860,101 @@ model ControlSincronizacionLotes {
   @@index([corteProgramadoUtc, estado])
   @@index([estado])
   @@map("control_sincronizaciones_lotes")
+}
+
+// =========================================================================
+// 16. MÉTRICAS SEMANALES: CIERRES, PRODUCCIÓN MANUAL Y VIGENCIAS DE REPORTE
+// =========================================================================
+
+model CierreSemanalCalidad {
+  id                 Int                 @id @default(autoincrement())
+  anioIso            Int                 @map("anio_iso")
+  semanaIso          Int                 @map("semana_iso")
+  yearWeek           Int                 @unique @map("year_week")
+  estado             EstadoCierreSemanal @default(ABIERTA)
+  cerradaPor         Int?                @map("cerrada_por")
+  cerradaEn          DateTime?           @map("cerrada_en")
+  reabiertaPor       Int?                @map("reabierta_por")
+  reabiertaEn        DateTime?           @map("reabierta_en")
+  motivoUltimoCambio String?             @map("motivo_ultimo_cambio") @db.VarChar(255)
+  notas              String?             @db.VarChar(255)
+  creadoPor          Int                 @map("creado_por")
+  fechaCreacion      DateTime            @default(now()) @map("fecha_creacion")
+  actualizadoPor     Int?                @map("actualizado_por")
+  fechaActualizacion DateTime            @updatedAt @map("fecha_actualizacion")
+
+  creador            Usuario             @relation("CierreSemanalCreador", fields: [creadoPor], references: [id], onDelete: Restrict)
+  actualizador       Usuario?            @relation("CierreSemanalActualizador", fields: [actualizadoPor], references: [id], onDelete: Restrict)
+  usuarioCierre      Usuario?            @relation("CierreSemanalCerrador", fields: [cerradaPor], references: [id], onDelete: Restrict)
+  usuarioReapertura  Usuario?            @relation("CierreSemanalReabridor", fields: [reabiertaPor], references: [id], onDelete: Restrict)
+
+  @@unique([anioIso, semanaIso], name: "unique_cierre_anio_semana")
+  @@index([estado])
+  @@index([creadoPor])
+  @@index([actualizadoPor])
+  @@index([cerradaPor])
+  @@index([reabiertaPor])
+  @@map("cierres_semanales_calidad")
+}
+
+model ProduccionSemanalDepartamento {
+  id                        Int           @id @default(autoincrement())
+  anioIso                   Int           @map("anio_iso")
+  semanaIso                 Int           @map("semana_iso")
+  yearWeek                  Int           @map("year_week")
+  claveDeptoReporte         String        @map("clave_depto_reporte") @db.VarChar(80)
+  departamentoId            Int?          @map("departamento_id")
+  departamentoCodigoExterno String?       @map("departamento_codigo_externo") @db.VarChar(60)
+  departamentoNombreExterno String?       @map("departamento_nombre_externo") @db.VarChar(100)
+  produccionPares           Int           @map("produccion_pares")
+  notas                     String?       @db.VarChar(255)
+  creadoPor                 Int           @map("creado_por")
+  fechaCreacion             DateTime      @default(now()) @map("fecha_creacion")
+  actualizadoPor            Int?          @map("actualizado_por")
+  fechaActualizacion        DateTime      @updatedAt @map("fecha_actualizacion")
+
+  departamento              Departamento? @relation(fields: [departamentoId], references: [id], onDelete: Restrict)
+  creador                   Usuario       @relation("ProdSemanalCreador", fields: [creadoPor], references: [id], onDelete: Restrict)
+  actualizador              Usuario?      @relation("ProdSemanalActualizador", fields: [actualizadoPor], references: [id], onDelete: Restrict)
+
+  @@unique([anioIso, semanaIso, claveDeptoReporte], name: "unique_prod_anio_semana_clave")
+  @@unique([yearWeek, claveDeptoReporte], name: "unique_prod_yearweek_clave")
+  @@index([yearWeek])
+  @@index([departamentoId])
+  @@index([creadoPor])
+  @@index([actualizadoPor])
+  @@map("produccion_semanal_departamentos")
+}
+
+model ConfiguracionReporteDeptoVigencia {
+  id                        Int           @id @default(autoincrement())
+  claveDeptoReporte         String        @map("clave_depto_reporte") @db.VarChar(80)
+  departamentoId            Int?          @map("departamento_id")
+  departamentoCodigoExterno String?       @map("departamento_codigo_externo") @db.VarChar(60)
+  departamentoNombreExterno String?       @map("departamento_nombre_externo") @db.VarChar(100)
+  anioIsoVigencia           Int           @map("anio_iso_vigencia")
+  semanaIsoVigencia         Int           @map("semana_iso_vigencia")
+  vigenteDesdeYearWeek      Int           @map("vigente_desde_year_week")
+  incluirEnReporte          Boolean       @default(true) @map("incluir_en_reporte")
+  ordenReporte              Int           @default(0) @map("orden_reporte")
+  metaDefectoPct            Decimal?      @map("meta_defecto_pct") @db.Decimal(5, 2)
+  motivo                    String        @db.VarChar(255)
+  creadoPor                 Int           @map("creado_por")
+  fechaCreacion             DateTime      @default(now()) @map("fecha_creacion")
+  actualizadoPor            Int?          @map("actualizado_por")
+  fechaActualizacion        DateTime      @updatedAt @map("fecha_actualizacion")
+
+  departamento              Departamento? @relation(fields: [departamentoId], references: [id], onDelete: Restrict)
+  creador                   Usuario       @relation("CfgReporteCreador", fields: [creadoPor], references: [id], onDelete: Restrict)
+  actualizador              Usuario?      @relation("CfgReporteActualizador", fields: [actualizadoPor], references: [id], onDelete: Restrict)
+
+  @@unique([claveDeptoReporte, vigenteDesdeYearWeek], name: "unique_cfg_clave_vigencia")
+  @@unique([claveDeptoReporte, anioIsoVigencia, semanaIsoVigencia], name: "unique_cfg_clave_anio_semana")
+  @@index([vigenteDesdeYearWeek])
+  @@index([departamentoId])
+  @@index([creadoPor])
+  @@index([actualizadoPor])
+  @@map("configuracion_reporte_depto_vigencias")
 }
 
 

@@ -169,7 +169,7 @@ async function replicarConfiguracionProduccion() {
   }
 
   // G. PERMISOS
-  console.log('\n--- 6. Verificando los 21 Permisos Oficiales ---');
+  console.log('\n--- 6. Verificando los 25 Permisos Oficiales ---');
   const permisosData = [
     { id: 1, codigo: 'usuarios.consultar', nombre: 'Consultar usuarios', modulo: 'usuarios' },
     { id: 2, codigo: 'usuarios.crear', nombre: 'Crear usuarios', modulo: 'usuarios' },
@@ -192,8 +192,13 @@ async function replicarConfiguracionProduccion() {
     { id: 19, codigo: 'sincronizacion.consultar', nombre: 'Consultar estado de sincronización', modulo: 'sincronizacion' },
     { id: 20, codigo: 'sincronizacion.gestionar', nombre: 'Gestionar sincronización', modulo: 'sincronizacion' },
     { id: 21, codigo: 'sistema.configurar', nombre: 'Configuración global del sistema', modulo: 'sistema' },
+    { id: 22, codigo: 'reportes.configurar_metricas', nombre: 'Configurar metas, visibilidad y orden del reporte semanal', modulo: 'reportes' },
+    { id: 23, codigo: 'produccion_semanal.capturar', nombre: 'Capturar producción semanal por departamento', modulo: 'reportes' },
+    { id: 24, codigo: 'produccion_semanal.cerrar', nombre: 'Cerrar o reabrir semana operativa de calidad', modulo: 'reportes' },
+    { id: 25, codigo: 'produccion_semanal.corregir_cerrada', nombre: 'Corregir producción en semanas cerradas', modulo: 'reportes' },
   ];
 
+  const permisosResueltosIds: number[] = [];
   for (const p of permisosData) {
     const res = await prisma.permiso.upsert({
       where: { codigo: p.codigo },
@@ -210,12 +215,13 @@ async function replicarConfiguracionProduccion() {
         estado: 'ACTIVO',
       },
     });
+    permisosResueltosIds.push(res.id);
     console.log(`✓ Permiso: [ID ${res.id}] ${res.codigo} (${res.nombre})`);
   }
 
-  // H. RELACIONES ROLES-PERMISOS (21 para SUPER_ADMIN)
+  // H. RELACIONES ROLES-PERMISOS (para SUPER_ADMIN)
   console.log('\n--- 7. Replicando Roles-Permisos (SUPER_ADMIN) ---');
-  for (let permisoId = 1; permisoId <= 21; permisoId++) {
+  for (const permisoId of permisosResueltosIds) {
     await prisma.rolPermiso.upsert({
       where: {
         rolId_permisoId: {
@@ -233,7 +239,7 @@ async function replicarConfiguracionProduccion() {
       },
     });
   }
-  console.log('✓ 21 relaciones en roles_permisos asignadas a SUPER_ADMIN (ID 1).');
+  console.log(`✓ ${permisosResueltosIds.length} relaciones en roles_permisos asignadas a SUPER_ADMIN (ID 1).`);
 
   // I. USUARIO ADMINISTRADOR
   console.log('\n--- 8. Verificando Usuario Administrador ---');
