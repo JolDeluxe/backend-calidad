@@ -219,6 +219,9 @@ export interface AcumuladoSemanalResponse {
       capturaCompleta: boolean;
     }>;
     acumulado: {
+      anioIso: number;
+      desdeSemanaIso: number;
+      hastaSemanaIso: number;
       produccionAcumulada: number;
       defectosConProduccionValida: number;
       defectosSinProduccion: number;
@@ -319,9 +322,24 @@ export class AcumuladoSemanalService {
       params.anioIso,
       params.semanaIso
     );
+    const ultimaSemanaConsultable = desplazarSemanaOperativa(
+      enCursoPlanta.anioIso,
+      enCursoPlanta.semanaIso,
+      -1
+    );
     const { lineasDisponibles, lineaActiva } = await resolverLineaActivaDatosG(params.lineaId);
 
     const semMenos1 = desplazarSemanaOperativa(objetivo.anioIso, objetivo.semanaIso, -1);
+
+    // El acumulado no depende de la semana seleccionada: cubre el año completo
+    // si ya terminó, o hasta la semana operativa actual si sigue en curso.
+    const hastaSemanaAcumulado =
+      objetivo.anioIso < ultimaSemanaConsultable.anioIso
+        ? getMaxSemanasIsoEnAnio(objetivo.anioIso)
+        : objetivo.anioIso === ultimaSemanaConsultable.anioIso
+          ? ultimaSemanaConsultable.semanaIso
+          : objetivo.semanaIso;
+    const hastaYearWeekAcumulado = objetivo.anioIso * 100 + hastaSemanaAcumulado;
 
     // Semanas del año objetivo 1..S para cálculo exacto del acumulado anual y ventana móvil del mismo año
     const semanasAnioHastaObjetivo: SemanaOperativaInfo[] = [];
@@ -333,9 +351,15 @@ export class AcumuladoSemanalService {
       });
     }
 
+    const semanasAnioAcumulado: SemanaOperativaInfo[] = [];
+    for (let w = 1; w <= hastaSemanaAcumulado; w++) {
+      const r = getRangoSemanaIsoUtc(objetivo.anioIso, w);
+      semanasAnioAcumulado.push({ ...r, yearWeek: objetivo.anioIso * 100 + w });
+    }
+
     const sem1AnioActual = semanasAnioHastaObjetivo[0]!;
     const inicioConsultaDefectosUtc = sem1AnioActual.inicioUtc;
-    const finConsultaDefectosUtc = objetivo.finUtc;
+    const finConsultaDefectosUtc = semanasAnioAcumulado.at(-1)!.finUtc;
 
     const minYearWeekNecesario = sem1AnioActual.yearWeek;
 
@@ -351,7 +375,7 @@ export class AcumuladoSemanalService {
       resolverConfiguracionDepartamentosEnSemana(objetivo.yearWeek, lineaActiva?.id),
       prisma.configuracionReporteDeptoVigencia.findMany({
         where: {
-          vigenteDesdeYearWeek: { lte: objetivo.yearWeek },
+          vigenteDesdeYearWeek: { lte: hastaYearWeekAcumulado },
         },
         orderBy: [{ claveDeptoReporte: "asc" }, { vigenteDesdeYearWeek: "desc" }],
         select: {
@@ -364,7 +388,7 @@ export class AcumuladoSemanalService {
         where: {
           yearWeek: {
             gte: minYearWeekNecesario,
-            lte: objetivo.yearWeek,
+            lte: hastaYearWeekAcumulado,
           },
         },
         select: {
@@ -547,7 +571,7 @@ export class AcumuladoSemanalService {
         metaDefectoPct: number | null;
       }> = [];
 
-      for (const semAnio of semanasAnioHastaObjetivo) {
+      for (const semAnio of semanasAnioAcumulado) {
         const pRow = prodMap.get(`${cfg.claveDeptoReporte}|${semAnio.yearWeek}`);
         const defSem = getDefectos(semAnio.yearWeek);
 
@@ -665,7 +689,7 @@ export class AcumuladoSemanalService {
         acumulado: {
           anioIso: objetivo.anioIso,
           desdeSemanaIso: 1,
-          hastaSemanaIso: objetivo.semanaIso,
+          hastaSemanaIso: hastaSemanaAcumulado,
           produccionAcumulada,
           defectosConProduccionValida,
           defectosSinProduccion,
@@ -919,6 +943,9 @@ export class AcumuladoSemanalService {
         cumpleMetaGeneralActual: totalSemActual.cumpleMeta,
         cuatroSemanas: cuatroSemanasTotales,
         acumulado: {
+          anioIso: objetivo.anioIso,
+          desdeSemanaIso: 1,
+          hastaSemanaIso: hastaSemanaAcumulado,
           produccionAcumulada: totalProdAcumulada,
           defectosConProduccionValida: totalDefConProdValida,
           defectosSinProduccion: totalDefSinProd,
