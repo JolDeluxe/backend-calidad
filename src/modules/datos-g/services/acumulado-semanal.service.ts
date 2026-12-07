@@ -348,9 +348,7 @@ export class AcumuladoSemanalService {
       topDefectosRawRows,
     ] = await Promise.all([
       obtenerCapacidadesDatosG(params.usuarioId),
-      resolverConfiguracionDepartamentosEnSemana(objetivo.yearWeek, lineaActiva?.id, {
-        incluirInactivos: true,
-      }),
+      resolverConfiguracionDepartamentosEnSemana(objetivo.yearWeek, lineaActiva?.id),
       prisma.configuracionReporteDeptoVigencia.findMany({
         where: {
           vigenteDesdeYearWeek: { lte: objetivo.yearWeek },
@@ -471,20 +469,7 @@ export class AcumuladoSemanalService {
       }
     }
 
-    const configsIncluidas = configsResueltas.filter((cfg) => {
-      const tieneRegistrosEnPeriodo = semanasAnioHastaObjetivo.some((sem) => {
-        const p = prodMap.get(`${cfg.claveDeptoReporte}|${sem.yearWeek}`);
-        if (p && p.produccionPares > 0) return true;
-        if (
-          cfg.departamentoId !== null &&
-          (defectosMap.get(`${cfg.departamentoId}|${sem.yearWeek}`) || 0) > 0
-        ) {
-          return true;
-        }
-        return false;
-      });
-      return debeParticiparEnReporteHistorico(cfg, tieneRegistrosEnPeriodo);
-    });
+    const configsIncluidas = configsResueltas.filter(debeParticiparEnReporteHistorico);
 
     // Vigencias históricas ordenadas por departamento (<= semana objetivo)
     const vigenciasPorClave = new Map<string, VigenciaMetaItem[]>();

@@ -30,16 +30,13 @@ export interface ConfiguracionDeptoResuelta {
 }
 
 /**
- * Regla única de participación en reportes históricos de Datos G:
- * - Si el departamento tiene registros reales (producción > 0 o defectos > 0) en el periodo,
- *   SIEMPRE participa aunque actualmente esté desactivado (`INACTIVO`) u oculto (`incluirEnReporte = false`).
- * - Si NO tiene registros en el periodo, solo participa si está activo e incluido en el reporte.
+ * Regla de participación en reportes históricos de Datos G:
+ * Solo departamentos activos y visibles participan en Datos G, incluso si conservan registros históricos.
  */
-export function debeParticiparEnReporteHistorico(
-  cfg: { estadoCatalogo?: "ACTIVO" | "INACTIVO"; incluirEnReporte: boolean },
-  tieneRegistrosEnPeriodo: boolean
-): boolean {
-  if (tieneRegistrosEnPeriodo) return true;
+export function debeParticiparEnReporteHistorico(cfg: {
+  estadoCatalogo?: "ACTIVO" | "INACTIVO";
+  incluirEnReporte: boolean;
+}): boolean {
   return cfg.estadoCatalogo !== "INACTIVO" && cfg.incluirEnReporte;
 }
 
@@ -213,14 +210,12 @@ export function calcularMetaPonderadaPorProduccion(
 export async function resolverConfiguracionDepartamentosEnSemana(
   targetYearWeek: number,
   lineaId?: number,
-  opciones?: { incluirInactivos?: boolean }
 ): Promise<ConfiguracionDeptoResuelta[]> {
-  const incluirInactivos = Boolean(opciones?.incluirInactivos);
   const [departamentosActivos, vigenciasHastaSemana, vigenciasVisibilidad, referenciasExternasProd] =
     await Promise.all([
     prisma.departamento.findMany({
       where: {
-        ...(incluirInactivos ? {} : { estado: "ACTIVO" }),
+        estado: "ACTIVO",
         eliminadoEn: null,
         ...(lineaId !== undefined
           ? {
@@ -308,7 +303,6 @@ export async function resolverConfiguracionDepartamentosEnSemana(
 
   const resultado: ConfiguracionDeptoResuelta[] = [];
   const clavesProcesadas = new Set<string>();
-
   // 1. Departamentos activos del catálogo oficial
   for (const d of departamentosActivos) {
     const clave = `ID:${d.id}`;

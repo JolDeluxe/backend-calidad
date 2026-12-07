@@ -188,30 +188,30 @@ describe("Datos G — Vigencias de metas y ponderación por producción", () => 
     ).rejects.toThrow(BadRequestError);
   });
 
-  test("participación histórica: conserva departamentos desactivados u ocultos si tienen registros reales", () => {
+  test("participación en Datos G: excluye departamentos desactivados u ocultos incluso con registros", () => {
     // 1. Activo e incluido sin registros -> participa para seguimiento
     expect(
-      debeParticiparEnReporteHistorico({ estadoCatalogo: "ACTIVO", incluirEnReporte: true }, false)
+      debeParticiparEnReporteHistorico({ estadoCatalogo: "ACTIVO", incluirEnReporte: true })
     ).toBe(true);
 
-    // 2. Desactivado posteriormente CON registros históricos -> debe participar
+    // 2. Desactivado posteriormente CON registros históricos -> no participa
     expect(
-      debeParticiparEnReporteHistorico({ estadoCatalogo: "INACTIVO", incluirEnReporte: true }, true)
-    ).toBe(true);
+      debeParticiparEnReporteHistorico({ estadoCatalogo: "INACTIVO", incluirEnReporte: true })
+    ).toBe(false);
 
-    // 3. Oculto posteriormente (incluirEnReporte = false) CON registros históricos -> debe participar
+    // 3. Oculto posteriormente (incluirEnReporte = false) CON registros históricos -> no participa
     expect(
-      debeParticiparEnReporteHistorico({ estadoCatalogo: "ACTIVO", incluirEnReporte: false }, true)
-    ).toBe(true);
+      debeParticiparEnReporteHistorico({ estadoCatalogo: "ACTIVO", incluirEnReporte: false })
+    ).toBe(false);
 
     // 4. Desactivado SIN registros históricos -> no aparece artificialmente
     expect(
-      debeParticiparEnReporteHistorico({ estadoCatalogo: "INACTIVO", incluirEnReporte: true }, false)
+      debeParticiparEnReporteHistorico({ estadoCatalogo: "INACTIVO", incluirEnReporte: true })
     ).toBe(false);
 
     // 5. Oculto SIN registros históricos -> no aparece artificialmente
     expect(
-      debeParticiparEnReporteHistorico({ estadoCatalogo: "ACTIVO", incluirEnReporte: false }, false)
+      debeParticiparEnReporteHistorico({ estadoCatalogo: "ACTIVO", incluirEnReporte: false })
     ).toBe(false);
   });
 
