@@ -53,11 +53,18 @@ export class DatosGController {
     try {
       if (!req.user) throw new UnauthorizedError("Usuario no autenticado");
       const query = req.query as unknown as SemanaQueryInput;
+      const semanasVentana = query.semanasVentana
+        ? query.semanasVentana
+            .split(",")
+            .map((s) => Number(s.trim()))
+            .filter((n) => Number.isInteger(n) && n >= 1 && n <= 53)
+        : undefined;
       const data = await acumuladoSemanalService.obtenerAcumuladoSemanal({
         usuarioId: req.user.usuarioId,
         anioIso: query.anioIso,
         semanaIso: query.semanaIso,
         lineaId: query.lineaId,
+        semanasVentana,
       });
       sendSuccess(res, data, "Acumulado semanal calculado exitosamente");
     } catch (error) {

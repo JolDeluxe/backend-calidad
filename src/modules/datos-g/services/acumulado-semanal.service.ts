@@ -183,6 +183,7 @@ export interface AcumuladoSemanalResponse {
     esSemanaActual: boolean;
     esSemanaAnterior: boolean;
   }>;
+  semanasDisponiblesAnteriores: number[];
   capacidades: CapacidadesDatosG;
   lineaActiva: LineaDatosGItem | null;
   lineasDisponibles: LineaDatosGItem[];
@@ -317,6 +318,7 @@ export class AcumuladoSemanalService {
     anioIso?: number;
     semanaIso?: number;
     lineaId?: number;
+    semanasVentana?: number[];
   }): Promise<AcumuladoSemanalResponse> {
     const { objetivo, enCursoPlanta } = resolverSemanaObjetivoJunta(
       params.anioIso,
@@ -512,23 +514,48 @@ export class AcumuladoSemanalService {
       .map((c) => c.nombre);
     const metasCompletas = configsIncluidas.length > 0 && departamentosSinMeta.length === 0;
 
-    // Ventana de hasta 4 semanas del MISMO AÑO:
-    // siempre incluye la semana objetivo y hasta las últimas 3 semanas anteriores con registros (producción o defectos)
-    const anterioresConRegistros: SemanaOperativaInfo[] = [];
-    for (let i = semanasAnioHastaObjetivo.length - 2; i >= 0 && anterioresConRegistros.length < 3; i--) {
-      const semCand = semanasAnioHastaObjetivo[i]!;
-      const tieneRegistros = configsIncluidas.some((cfg) => {
-        if (prodMap.has(`${cfg.claveDeptoReporte}|${semCand.yearWeek}`)) return true;
-        if (cfg.departamentoId !== null && (defectosMap.get(`${cfg.departamentoId}|${semCand.yearWeek}`) || 0) > 0) {
-          return true;
-        }
-        return false;
-      });
-      if (tieneRegistros) {
-        anterioresConRegistros.unshift(semCand);
+    // Ventana de semanas del MISMO AÑO:
+    // Si viene `semanasVentana`, usar exactamente esas semanas (+ objetivo);
+    // si no, incluir la semana objetivo y hasta las últimas 3 semanas anteriores con registros.
+    let ventana4: SemanaOperativaInfo[];
+    if (params.semanasVentana && params.semanasVentana.length > 0) {
+      const setVentana = new Set(params.semanasVentana);
+      setVentana.add(objetivo.semanaIso);
+      ventana4 = semanasAnioHastaObjetivo.filter((s) => setVentana.has(s.semanaIso));
+      if (ventana4.length === 0) {
+        ventana4 = [objetivo];
       }
+    } else {
+      const anterioresConRegistros: SemanaOperativaInfo[] = [];
+      for (let i = semanasAnioHastaObjetivo.length - 2; i >= 0 && anterioresConRegistros.length < 3; i--) {
+        const semCand = semanasAnioHastaObjetivo[i]!;
+        const tieneRegistros = configsIncluidas.some((cfg) => {
+          if (prodMap.has(`${cfg.claveDeptoReporte}|${semCand.yearWeek}`)) return true;
+          if (cfg.departamentoId !== null && (defectosMap.get(`${cfg.departamentoId}|${semCand.yearWeek}`) || 0) > 0) {
+            return true;
+          }
+          return false;
+        });
+        if (tieneRegistros) {
+          anterioresConRegistros.unshift(semCand);
+        }
+      }
+      ventana4 = [...anterioresConRegistros, objetivo];
     }
-    const ventana4: SemanaOperativaInfo[] = [...anterioresConRegistros, objetivo];
+
+    const semanasEnVentanaSet = new Set(ventana4.map((s) => s.semanaIso));
+    const semanasDisponiblesAnteriores = semanasAnioHastaObjetivo
+      .filter((s) => !semanasEnVentanaSet.has(s.semanaIso) && s.semanaIso < objetivo.semanaIso)
+      .filter((s) =>
+        configsIncluidas.some((cfg) => {
+          if (prodMap.has(`${cfg.claveDeptoReporte}|${s.yearWeek}`)) return true;
+          if (cfg.departamentoId !== null && (defectosMap.get(`${cfg.departamentoId}|${s.yearWeek}`) || 0) > 0) {
+            return true;
+          }
+          return false;
+        })
+      )
+      .map((s) => s.semanaIso);
 
     // Entradas (producción > 0, meta vigente) de todos los departamentos para el acumulado TOTAL GENERAL
     const acumuladoGlobalEntradas: Array<{
@@ -571,7 +598,7 @@ export class AcumuladoSemanalService {
         metaDefectoPct: number | null;
       }> = [];
 
-      for (const semAnio of semanasAnioAcumulado) {
+      for (const semAnio of ventana4) {
         const pRow = prodMap.get(`${cfg.claveDeptoReporte}|${semAnio.yearWeek}`);
         const defSem = getDefectos(semAnio.yearWeek);
 
@@ -688,8 +715,8 @@ export class AcumuladoSemanalService {
         cuatroSemanas,
         acumulado: {
           anioIso: objetivo.anioIso,
-          desdeSemanaIso: 1,
-          hastaSemanaIso: hastaSemanaAcumulado,
+          desdeSemanaIso: ventana4[0]?.semanaIso ?? objetivo.semanaIso,
+          hastaSemanaIso: objetivo.semanaIso,
           produccionAcumulada,
           defectosConProduccionValida,
           defectosSinProduccion,
@@ -910,6 +937,7 @@ export class AcumuladoSemanalService {
         esSemanaActual: idx === ventana4.length - 1,
         esSemanaAnterior: ventana4.length >= 2 && idx === ventana4.length - 2,
       })),
+      semanasDisponiblesAnteriores,
       capacidades,
       configuracionMetas: {
         completa: metasCompletas,
@@ -944,8 +972,8 @@ export class AcumuladoSemanalService {
         cuatroSemanas: cuatroSemanasTotales,
         acumulado: {
           anioIso: objetivo.anioIso,
-          desdeSemanaIso: 1,
-          hastaSemanaIso: hastaSemanaAcumulado,
+          desdeSemanaIso: ventana4[0]?.semanaIso ?? objetivo.semanaIso,
+          hastaSemanaIso: objetivo.semanaIso,
           produccionAcumulada: totalProdAcumulada,
           defectosConProduccionValida: totalDefConProdValida,
           defectosSinProduccion: totalDefSinProd,

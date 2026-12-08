@@ -18,6 +18,11 @@ export const semanaQuerySchema = z.object({
     .int()
     .positive("lineaId debe ser un entero positivo")
     .optional(),
+  semanasVentana: z
+    .string()
+    .trim()
+    .regex(/^\d+(,\d+)*$/, "Formato inválido para semanasVentana")
+    .optional(),
 });
 
 export const itemProduccionSemanalSchema = z
