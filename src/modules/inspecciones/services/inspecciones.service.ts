@@ -2156,7 +2156,7 @@ export class InspeccionesService {
     const take = esUltimos ? 30 : params.limit;
     const skip = esUltimos ? 0 : (params.page - 1) * take;
 
-    const [detalles, total, totalInspeccionesCount] = await Promise.all([
+    const [detalles, total, totalInspeccionesCount, paresAgg] = await Promise.all([
       prisma.inspeccionDetalle.findMany({
         where,
         skip,
@@ -2175,6 +2175,12 @@ export class InspeccionesService {
               detalles: { some: where },
             },
           }),
+      esUltimos
+        ? Promise.resolve(null)
+        : prisma.inspeccionDetalle.aggregate({
+            where,
+            _sum: { paresDefectuosos: true },
+          }),
     ]);
 
     const items = await this.mapearDetallesAFilas(detalles);
@@ -2182,12 +2188,16 @@ export class InspeccionesService {
     const effectiveTotalInspecciones = esUltimos
       ? new Set(items.map((i) => i.inspeccionId)).size
       : totalInspeccionesCount;
+    const effectiveTotalPares = esUltimos
+      ? items.reduce((acc, i) => acc + (i.paresDefectuosos || 0), 0)
+      : Number(paresAgg?._sum.paresDefectuosos ?? 0);
 
     return {
       items,
       total: effectiveTotal,
       totalDefectos: effectiveTotal,
       totalInspecciones: effectiveTotalInspecciones,
+      totalPares: effectiveTotalPares,
       periodo,
       page: esUltimos ? 1 : params.page,
       limit: take,
