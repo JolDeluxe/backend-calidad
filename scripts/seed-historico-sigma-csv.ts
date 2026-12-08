@@ -318,6 +318,13 @@ async function main() {
 
           const folio = `SIGMA-${item.rowNum}-${item.hashOrigen.slice(0, 8)}`.slice(0, 30);
 
+          const lugarDeteccion =
+            item.departamentoAuditoriaId === deptoPrelimId
+              ? "PRELIMINARES"
+              : item.departamentoAuditoriaId === deptoBordadoId
+                ? "BORDADO Y LASER"
+                : item.dCapturado;
+
           const cab = await tx.inspeccionCabecera.create({
             data: {
               folio,
@@ -328,7 +335,7 @@ async function main() {
               lineaTexto: lineaBota?.codigo ?? "BOTA",
               horma: item.horma || null,
               terminalTexto: "SIGMA",
-              lugarDeteccionTexto: item.dCapturado,
+              lugarDeteccionTexto: lugarDeteccion,
               procedencia: "LEGACY",
               claveIdempotencia: item.hashOrigen,
               estado: "APROBADO",
