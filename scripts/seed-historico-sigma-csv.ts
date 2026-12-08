@@ -284,63 +284,75 @@ async function main() {
   }
 
   let insertados = 0;
-  await prisma.$transaction(async (tx) => {
-    for (const item of porInsertar) {
-      let loteId =
-        (item.listaLoteRaw ? lotePorListaLote.get(item.listaLoteRaw) : undefined) ??
-        lotePorCodigo.get(item.loteCodigo);
+  const BATCH_SIZE = 100;
+  for (let start = 0; start < porInsertar.length; start += BATCH_SIZE) {
+    const loteBatch = porInsertar.slice(start, start + BATCH_SIZE);
+    await prisma.$transaction(
+      async (tx) => {
+        for (const item of loteBatch) {
+          let loteId =
+            (item.listaLoteRaw ? lotePorListaLote.get(item.listaLoteRaw) : undefined) ??
+            lotePorCodigo.get(item.loteCodigo);
 
-      if (!loteId) {
-        const claveListaLote = item.listaLoteRaw || `SIGMA-${item.loteCodigo}-${item.modelo}`.slice(0, 50);
-        const nuevoLote = await tx.produccionLote.create({
-          data: {
-            listaLote: claveListaLote,
-            lista: item.listaRaw || "",
-            lote: item.loteCodigo,
-            idProducto: item.modelo,
-            modelo: item.modelo,
-            cantidad: item.cantidad,
-            descripcion: item.descripcion || null,
-            cliente: item.cliente || "SIGMA",
-            horma: item.horma || null,
-          },
-          select: { id: true },
-        });
-        loteId = nuevoLote.id;
-        lotePorListaLote.set(claveListaLote, loteId);
-        lotePorCodigo.set(item.loteCodigo, loteId);
-      }
+          if (!loteId) {
+            const claveListaLote =
+              item.listaLoteRaw || `SIGMA-${item.loteCodigo}-${item.modelo}`.slice(0, 50);
+            const nuevoLote = await tx.produccionLote.create({
+              data: {
+                listaLote: claveListaLote,
+                lista: item.listaRaw || "",
+                lote: item.loteCodigo,
+                idProducto: item.modelo,
+                modelo: item.modelo,
+                cantidad: item.cantidad,
+                descripcion: item.descripcion || null,
+                cliente: item.cliente || "SIGMA",
+                horma: item.horma || null,
+              },
+              select: { id: true },
+            });
+            loteId = nuevoLote.id;
+            lotePorListaLote.set(claveListaLote, loteId);
+            lotePorCodigo.set(item.loteCodigo, loteId);
+          }
 
-      const folio = `SIGMA-${item.rowNum}-${item.hashOrigen.slice(0, 8)}`.slice(0, 30);
+          const folio = `SIGMA-${item.rowNum}-${item.hashOrigen.slice(0, 8)}`.slice(0, 30);
 
-      await tx.inspeccionCabecera.create({
-        data: {
-          folio,
-          loteId,
-          inspectorId: item.inspectorId,
-          departamentoAuditoriaId: item.departamentoAuditoriaId,
-          lineaId: lineaBota?.id ?? null,
-          lineaTexto: lineaBota?.codigo ?? "BOTA",
-          horma: item.horma || null,
-          terminalTexto: "SIGMA",
-          lugarDeteccionTexto: item.dCapturado,
-          procedencia: "LEGACY",
-          claveIdempotencia: item.hashOrigen,
-          estado: "APROBADO",
-          fechaInspeccion: item.fechaInspeccion,
-          notas: `Importado de SIGMA (fila ${item.rowNum})`,
-          detalles: {
-            create: {
+          const cab = await tx.inspeccionCabecera.create({
+            data: {
+              folio,
+              loteId,
+              inspectorId: item.inspectorId,
+              departamentoAuditoriaId: item.departamentoAuditoriaId,
+              lineaId: lineaBota?.id ?? null,
+              lineaTexto: lineaBota?.codigo ?? "BOTA",
+              horma: item.horma || null,
+              terminalTexto: "SIGMA",
+              lugarDeteccionTexto: item.dCapturado,
+              procedencia: "LEGACY",
+              claveIdempotencia: item.hashOrigen,
+              estado: "APROBADO",
+              fechaInspeccion: item.fechaInspeccion,
+              notas: `Importado de SIGMA (fila ${item.rowNum})`,
+            },
+            select: { id: true },
+          });
+
+          await tx.inspeccionDetalle.create({
+            data: {
+              inspeccionId: cab.id,
               defectoId: item.defectoId,
               defDeptoId: item.defDeptoId,
               paresDefectuosos: item.paresDefectuosos,
             },
-          },
-        },
-      });
-      insertados += 1;
-    }
-  });
+          });
+
+          insertados += 1;
+        }
+      },
+      { timeout: 60000 }
+    );
+  }
 
   console.log(`[seed-sigma-csv] Listo: ${insertados} inspecciones LEGACY importadas.`);
 }
