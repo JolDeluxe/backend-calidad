@@ -907,6 +907,7 @@ model ProduccionSemanalDepartamento {
   departamentoCodigoExterno String?       @map("departamento_codigo_externo") @db.VarChar(60)
   departamentoNombreExterno String?       @map("departamento_nombre_externo") @db.VarChar(100)
   produccionPares           Int           @map("produccion_pares")
+  devolucionesPares         Int?          @map("devoluciones_pares")
   notas                     String?       @db.VarChar(255)
   creadoPor                 Int           @map("creado_por")
   fechaCreacion             DateTime      @default(now()) @map("fecha_creacion")

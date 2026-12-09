@@ -43,6 +43,13 @@ export const itemProduccionSemanalSchema = z
       .min(0, "La producción no puede ser negativa")
       .max(10_000_000, "Valor de producción fuera de rango razonable")
       .nullable(),
+    devolucionesPares: z
+      .number({ invalid_type_error: "devolucionesPares debe ser un número entero >= 0 o null" })
+      .int("devolucionesPares debe ser un número entero")
+      .min(0, "Las devoluciones no pueden ser negativas")
+      .max(10_000_000, "Valor de devoluciones fuera de rango razonable")
+      .nullable()
+      .optional(),
     notas: z.string().trim().max(255).nullable().optional(),
   })
   .superRefine((val, ctx) => {
@@ -63,6 +70,17 @@ export const itemProduccionSemanalSchema = z
           message: "Una clave externa EXT:* debe tener departamentoId nulo",
         });
       }
+    }
+    if (
+      val.produccionPares === null &&
+      val.devolucionesPares !== undefined &&
+      val.devolucionesPares !== null
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["devolucionesPares"],
+        message: "No puede capturar devoluciones sin capturar primero la producción del departamento",
+      });
     }
   });
 

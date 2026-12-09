@@ -132,6 +132,7 @@ export class ProduccionSemanalService {
         ordenReporte: cfg.ordenReporte,
         estadoProduccion,
         produccionPares: reg ? reg.produccionPares : null,
+        devolucionesPares: reg ? reg.devolucionesPares : null,
         notas: reg?.notas || null,
         paresDefectuososSemana: paresDefectuosos,
         actualizadoEn: reg ? reg.fechaActualizacion.toISOString() : null,
@@ -217,7 +218,11 @@ export class ProduccionSemanalService {
       for (const item of body.registros) {
         const previo = existentesMap.get(item.claveDeptoReporte);
         valoresAnteriores[item.claveDeptoReporte] = previo
-          ? { produccionPares: previo.produccionPares, notas: previo.notas }
+          ? {
+              produccionPares: previo.produccionPares,
+              devolucionesPares: previo.devolucionesPares,
+              notas: previo.notas,
+            }
           : null;
 
         const esCatalogo = item.claveDeptoReporte.startsWith("ID:");
@@ -255,11 +260,16 @@ export class ProduccionSemanalService {
               departamentoCodigoExterno: codigoExt,
               departamentoNombreExterno: nombreExt,
               produccionPares: item.produccionPares,
+              devolucionesPares: item.devolucionesPares ?? null,
               notas: item.notas || null,
               creadoPor: usuarioId,
             },
             update: {
               produccionPares: item.produccionPares,
+              devolucionesPares:
+                item.devolucionesPares !== undefined
+                  ? item.devolucionesPares
+                  : previo?.devolucionesPares ?? null,
               notas: item.notas !== undefined ? item.notas : previo?.notas ?? null,
               actualizadoPor: usuarioId,
             },
@@ -267,6 +277,7 @@ export class ProduccionSemanalService {
 
           valoresPosteriores[item.claveDeptoReporte] = {
             produccionPares: guardado.produccionPares,
+            devolucionesPares: guardado.devolucionesPares,
             notas: guardado.notas,
           };
         }
