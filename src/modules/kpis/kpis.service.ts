@@ -1,0 +1,622 @@
+import { prisma } from "../../config/database";
+import {
+  desplazarSemanaOperativa,
+  resolverSemanaObjetivoJunta,
+  validarYObtenerSemanaOperativa,
+} from "../datos-g/services/datos-g-calendario.utils";
+import {
+  resolverConfiguracionDepartamentosEnSemana,
+} from "../datos-g/services/datos-g-config.utils";
+
+export interface KpiTopDefectoItem {
+  clave: number;
+  defecto: string;
+  clasificacion: string;
+  totalPares: number;
+}
+
+export interface KpiTopDefectoApiladoItem {
+  clave: number;
+  defecto: string;
+  totalPares: number;
+  desglosePorArea: Record<string, number>;
+}
+
+export interface KpiDesgloseCapturaItem {
+  departamentoAuditorId: number;
+  departamentoAuditor: string;
+  cantidad: number;
+  porcentaje: number;
+}
+
+export interface KpiTendenciaPunto {
+  anioIso: number;
+  semanaIso: number;
+  yearWeek: number;
+  defectos: number;
+  produccion: number;
+  porcentaje: number;
+}
+
+export interface KpiFichaDepartamento {
+  fichaId: string;
+  departamentoId: number;
+  codigo: string;
+  nombre: string;
+  lineaCodigo: string | null;
+  esAcabadoPorLinea: boolean;
+  kpis: {
+    semana: number;
+    anio: number;
+    defectosTotales: number;
+    produccionLograda: number;
+    indiceDefectosPct: number;
+    metaDefectoPct: number | null;
+  };
+  desgloseCaptura: KpiDesgloseCapturaItem[];
+  eficienciaInspector: {
+    defectosEnOtrasAreas: number;
+    devoluciones: number;
+    porcentajeEficiencia: number;
+  };
+  topDefectosSemana: KpiTopDefectoItem[];
+  topDefectosApilados: KpiTopDefectoApiladoItem[];
+  tendenciaSemanal: KpiTendenciaPunto[];
+  top10Anual: KpiTopDefectoItem[];
+}
+
+export interface KpisReporteResponse {
+  semana: {
+    anioIso: number;
+    semanaIso: number;
+    yearWeek: number;
+    codigo: string;
+    fechaInicio: string;
+    fechaFin: string;
+    label: string;
+  };
+  ultimaConcluida: {
+    anioIso: number;
+    semanaIso: number;
+    yearWeek: number;
+  };
+  aniosDisponibles: number[];
+  lineasDisponibles: Array<{ id: number; codigo: string; nombre: string }>;
+  departamentosCatalogo: Array<{ id: number; codigo: string; nombre: string }>;
+  resumenPlanta: {
+    defectosTotales: number;
+    produccionTotal: number;
+    indiceGeneralPct: number;
+  };
+  tendenciaGeneralPlanta: KpiTendenciaPunto[];
+  tendenciaCsc: KpiTendenciaPunto[];
+  fichas: KpiFichaDepartamento[];
+}
+
+interface SemanaAggRow {
+  defDeptoId: number;
+  audDeptoId: number;
+  defectoId: number;
+  lineaTexto: string | null;
+  totalPares: bigint | number;
+}
+
+interface TendenciaDiaRow {
+  defDeptoId: number;
+  lineaTexto: string | null;
+  diaMex: string;
+  totalPares: bigint | number;
+}
+
+interface AnualAggRow {
+  defDeptoId: number;
+  defectoId: number;
+  lineaTexto: string | null;
+  totalPares: bigint | number;
+}
+
+function normalizarLineaProd(txt: string | null | undefined): string | null {
+  const clean = (txt || "").trim().toUpperCase();
+  if (clean === "L1" || clean === "1") return "L1";
+  if (clean === "L2" || clean === "2") return "L2";
+  if (/^L\d+$/.test(clean)) return clean;
+  return null;
+}
+
+export class KpisService {
+  async obtenerKpisSemana(params: {
+    anioIso?: number;
+    semanaIso?: number;
+    departamentoId?: number;
+    lineaId?: number;
+  }): Promise<KpisReporteResponse> {
+    const { objetivo, enCursoPlanta } = resolverSemanaObjetivoJunta(
+      params.anioIso,
+      params.semanaIso
+    );
+
+    const ventanaTendencia = Array.from({ length: 10 }, (_, idx) =>
+      desplazarSemanaOperativa(objetivo.anioIso, objetivo.semanaIso, idx - 9)
+    );
+    const inicioVentana = ventanaTendencia[0]!.inicioUtc;
+    const inicioAnio = validarYObtenerSemanaOperativa(objetivo.anioIso, 1).inicioUtc;
+    const finObjetivo = objetivo.finUtc;
+
+    const [
+      configs,
+      deptosCatalogoDb,
+      defectosCatalogoDb,
+      produccionesVentana,
+      aniosProdDb,
+    ] = await Promise.all([
+      resolverConfiguracionDepartamentosEnSemana(objetivo.yearWeek),
+      prisma.departamento.findMany({
+        where: { estado: "ACTIVO", eliminadoEn: null },
+        select: { id: true, codigo: true, nombre: true },
+        orderBy: { id: "asc" },
+      }),
+      prisma.defecto.findMany({
+        select: { id: true, clave: true, defecto: true, clasificacion: true },
+      }),
+      prisma.produccionSemanalDepartamento.findMany({
+        where: {
+          yearWeek: { in: ventanaTendencia.map((s) => s.yearWeek) },
+        },
+        select: {
+          yearWeek: true,
+          departamentoId: true,
+          produccionPares: true,
+          devolucionesPares: true,
+        },
+      }),
+      prisma.produccionSemanalDepartamento.findMany({
+        select: { anioIso: true },
+        distinct: ["anioIso"],
+      }),
+    ]);
+
+    const deptoAcabado = deptosCatalogoDb.find((d) =>
+      d.codigo.toUpperCase().includes("ACABADO")
+    );
+    const acabadoId = deptoAcabado?.id ?? -1;
+
+    const [semanaAggRows, tendenciaDiaRows, anualAggRows, anualAcabadoRows] = await Promise.all([
+      prisma.$queryRaw<SemanaAggRow[]>`
+        SELECT
+          d.def_depto_id AS defDeptoId,
+          c.departamento_auditoria_id AS audDeptoId,
+          d.defecto_id AS defectoId,
+          c.linea_texto AS lineaTexto,
+          CAST(SUM(d.pares_defectuosos) AS UNSIGNED) AS totalPares
+        FROM inspecciones_detalle d
+        INNER JOIN inspecciones_cabecera c ON c.id = d.inspeccion_id
+        WHERE d.eliminado_en IS NULL
+          AND c.eliminado_en IS NULL
+          AND c.fecha_inspeccion >= ${objetivo.inicioUtc}
+          AND c.fecha_inspeccion < ${finObjetivo}
+        GROUP BY d.def_depto_id, c.departamento_auditoria_id, d.defecto_id, c.linea_texto
+      `,
+      prisma.$queryRaw<TendenciaDiaRow[]>`
+        SELECT
+          d.def_depto_id AS defDeptoId,
+          c.linea_texto AS lineaTexto,
+          DATE_FORMAT(DATE_SUB(c.fecha_inspeccion, INTERVAL 6 HOUR), '%Y-%m-%d') AS diaMex,
+          CAST(SUM(d.pares_defectuosos) AS UNSIGNED) AS totalPares
+        FROM inspecciones_detalle d
+        INNER JOIN inspecciones_cabecera c ON c.id = d.inspeccion_id
+        WHERE d.eliminado_en IS NULL
+          AND c.eliminado_en IS NULL
+          AND c.fecha_inspeccion >= ${inicioVentana}
+          AND c.fecha_inspeccion < ${finObjetivo}
+        GROUP BY d.def_depto_id, c.linea_texto, diaMex
+      `,
+      prisma.$queryRaw<AnualAggRow[]>`
+        SELECT
+          d.def_depto_id AS defDeptoId,
+          d.defecto_id AS defectoId,
+          NULL AS lineaTexto,
+          CAST(SUM(d.pares_defectuosos) AS UNSIGNED) AS totalPares
+        FROM inspecciones_detalle d
+        INNER JOIN inspecciones_cabecera c ON c.id = d.inspeccion_id
+        WHERE d.eliminado_en IS NULL
+          AND c.eliminado_en IS NULL
+          AND c.fecha_inspeccion >= ${inicioAnio}
+          AND c.fecha_inspeccion < ${finObjetivo}
+        GROUP BY d.def_depto_id, d.defecto_id
+      `,
+      prisma.$queryRaw<AnualAggRow[]>`
+        SELECT
+          d.def_depto_id AS defDeptoId,
+          d.defecto_id AS defectoId,
+          c.linea_texto AS lineaTexto,
+          CAST(SUM(d.pares_defectuosos) AS UNSIGNED) AS totalPares
+        FROM inspecciones_detalle d
+        INNER JOIN inspecciones_cabecera c ON c.id = d.inspeccion_id
+        WHERE d.eliminado_en IS NULL
+          AND c.eliminado_en IS NULL
+          AND d.def_depto_id = ${acabadoId}
+          AND c.fecha_inspeccion >= ${inicioAnio}
+          AND c.fecha_inspeccion < ${finObjetivo}
+        GROUP BY d.def_depto_id, d.defecto_id, c.linea_texto
+      `,
+    ]);
+
+    const aniosSet = new Set<number>([2024, 2025, objetivo.anioIso, enCursoPlanta.anioIso]);
+    for (const a of aniosProdDb) aniosSet.add(a.anioIso);
+    const aniosDisponibles = Array.from(aniosSet).sort((a, b) => b - a);
+
+    const mapaNombreDepto = new Map<number, string>(
+      deptosCatalogoDb.map((d) => [d.id, d.nombre])
+    );
+    const mapaDefecto = new Map(defectosCatalogoDb.map((d) => [d.id, d]));
+
+    const deptosReporte = configs.filter(
+      (c) => c.incluirEnReporte && c.departamentoId !== null
+    );
+    const idsIncluidos = new Set(deptosReporte.map((c) => c.departamentoId!));
+
+    const prodPorSemDepto = new Map<string, { prod: number; dev: number }>();
+    for (const p of produccionesVentana) {
+      if (p.departamentoId === null) continue;
+      const k = `${p.yearWeek}:${p.departamentoId}`;
+      const prev = prodPorSemDepto.get(k);
+      prodPorSemDepto.set(k, {
+        prod: (prev?.prod || 0) + p.produccionPares,
+        dev: (prev?.dev || 0) + (p.devolucionesPares || 0),
+      });
+    }
+
+    const deptoAdorno = deptosCatalogoDb.find((d) =>
+      d.codigo.toUpperCase().includes("ADORNO")
+    );
+
+    // Pre-indexar día -> yearWeek dentro de las 10 semanas
+    const findYearWeek = (dia: string): number | null => {
+      for (const sem of ventanaTendencia) {
+        if (dia >= sem.fechaInicio && dia <= sem.fechaFin) {
+          return sem.yearWeek;
+        }
+      }
+      return null;
+    };
+
+    const defPorSemDepto = new Map<string, number>();
+    const defPorSemDeptoLinea = new Map<string, number>();
+
+    for (const row of tendenciaDiaRows) {
+      const yw = findYearWeek(row.diaMex);
+      if (yw === null) continue;
+      const pares = Number(row.totalPares) || 0;
+      const k = `${yw}:${row.defDeptoId}`;
+      defPorSemDepto.set(k, (defPorSemDepto.get(k) || 0) + pares);
+
+      const lin = normalizarLineaProd(row.lineaTexto);
+      if (lin) {
+        const kl = `${yw}:${row.defDeptoId}:${lin}`;
+        defPorSemDeptoLinea.set(kl, (defPorSemDeptoLinea.get(kl) || 0) + pares);
+      }
+    }
+
+    // Tendencia general de planta y de CSC/Adorno (Imágenes 4 y 5)
+    const tendenciaGeneralPlanta: KpiTendenciaPunto[] = [];
+    const tendenciaCsc: KpiTendenciaPunto[] = [];
+
+    for (const sem of ventanaTendencia) {
+      let defPlanta = 0;
+      let prodPlanta = 0;
+      let defCsc = 0;
+      let prodCsc = 0;
+
+      for (const dId of idsIncluidos) {
+        defPlanta += defPorSemDepto.get(`${sem.yearWeek}:${dId}`) || 0;
+        prodPlanta += prodPorSemDepto.get(`${sem.yearWeek}:${dId}`)?.prod || 0;
+      }
+
+      if (deptoAdorno) {
+        defCsc = defPorSemDepto.get(`${sem.yearWeek}:${deptoAdorno.id}`) || 0;
+        prodCsc = prodPorSemDepto.get(`${sem.yearWeek}:${deptoAdorno.id}`)?.prod || 0;
+      }
+
+      tendenciaGeneralPlanta.push({
+        anioIso: sem.anioIso,
+        semanaIso: sem.semanaIso,
+        yearWeek: sem.yearWeek,
+        defectos: defPlanta,
+        produccion: prodPlanta,
+        porcentaje:
+          prodPlanta > 0 ? Number(((defPlanta / prodPlanta) * 100).toFixed(2)) : 0,
+      });
+
+      tendenciaCsc.push({
+        anioIso: sem.anioIso,
+        semanaIso: sem.semanaIso,
+        yearWeek: sem.yearWeek,
+        defectos: defCsc,
+        produccion: prodCsc,
+        porcentaje: prodCsc > 0 ? Number(((defCsc / prodCsc) * 100).toFixed(2)) : 0,
+      });
+    }
+
+    const construirFicha = (opts: {
+      fichaId: string;
+      departamentoId: number;
+      codigo: string;
+      nombre: string;
+      lineaCodigo: string | null;
+      esAcabadoPorLinea: boolean;
+      metaDefectoPct: number | null;
+    }): KpiFichaDepartamento => {
+      const filasSemana = semanaAggRows.filter((r) => {
+        if (r.defDeptoId !== opts.departamentoId) return false;
+        if (
+          opts.lineaCodigo !== null &&
+          normalizarLineaProd(r.lineaTexto) !== opts.lineaCodigo
+        ) {
+          return false;
+        }
+        return true;
+      });
+
+      let defectosTotales = 0;
+      let defectosEnOtrasAreas = 0;
+      const desgloseMap = new Map<number, number>();
+      const topSemanaMap = new Map<
+        number,
+        {
+          clave: number;
+          defecto: string;
+          clasificacion: string;
+          totalPares: number;
+          desglosePorArea: Record<string, number>;
+        }
+      >();
+
+      for (const r of filasSemana) {
+        const pares = Number(r.totalPares) || 0;
+        defectosTotales += pares;
+        desgloseMap.set(r.audDeptoId, (desgloseMap.get(r.audDeptoId) || 0) + pares);
+        if (r.audDeptoId !== opts.departamentoId) {
+          defectosEnOtrasAreas += pares;
+        }
+
+        const defInfo = mapaDefecto.get(r.defectoId);
+        if (!defInfo) continue;
+        const areaNombre =
+          mapaNombreDepto.get(r.audDeptoId) || `Depto ${r.audDeptoId}`;
+        let entry = topSemanaMap.get(defInfo.clave);
+        if (!entry) {
+          entry = {
+            clave: defInfo.clave,
+            defecto: defInfo.defecto,
+            clasificacion: defInfo.clasificacion,
+            totalPares: 0,
+            desglosePorArea: {},
+          };
+          topSemanaMap.set(defInfo.clave, entry);
+        }
+        entry.totalPares += pares;
+        entry.desglosePorArea[areaNombre] =
+          (entry.desglosePorArea[areaNombre] || 0) + pares;
+      }
+
+      const regProdObj = prodPorSemDepto.get(
+        `${objetivo.yearWeek}:${opts.departamentoId}`
+      );
+      const produccionLograda = regProdObj?.prod || 0;
+      const devoluciones = opts.esAcabadoPorLinea ? 0 : regProdObj?.dev || 0;
+      const indiceDefectosPct =
+        produccionLograda > 0
+          ? Number(((defectosTotales / produccionLograda) * 100).toFixed(2))
+          : 0;
+
+      const desgloseCaptura: KpiDesgloseCapturaItem[] = Array.from(
+        desgloseMap.entries()
+      )
+        .map(([audId, cant]) => ({
+          departamentoAuditorId: audId,
+          departamentoAuditor: mapaNombreDepto.get(audId) || `Depto ${audId}`,
+          cantidad: cant,
+          porcentaje:
+            defectosTotales > 0
+              ? Number(((cant / defectosTotales) * 100).toFixed(2))
+              : 0,
+        }))
+        .sort((a, b) => b.cantidad - a.cantidad);
+
+      const porcentajeEficiencia =
+        produccionLograda > 0
+          ? Number(
+              Math.max(
+                0,
+                100 -
+                  ((defectosEnOtrasAreas + devoluciones) / produccionLograda) * 100
+              ).toFixed(2)
+            )
+          : 100;
+
+      const ordenadosSemana = Array.from(topSemanaMap.values()).sort(
+        (a, b) => b.totalPares - a.totalPares
+      );
+
+      const topDefectosSemana: KpiTopDefectoItem[] = ordenadosSemana
+        .slice(0, 10)
+        .map((x) => ({
+          clave: x.clave,
+          defecto: x.defecto,
+          clasificacion: x.clasificacion,
+          totalPares: x.totalPares,
+        }));
+
+      const topDefectosApilados: KpiTopDefectoApiladoItem[] = ordenadosSemana
+        .slice(0, 10)
+        .map((x) => ({
+          clave: x.clave,
+          defecto: x.defecto,
+          totalPares: x.totalPares,
+          desglosePorArea: x.desglosePorArea,
+        }));
+
+      const tendenciaSemanal: KpiTendenciaPunto[] = ventanaTendencia.map((sem) => {
+        const defs =
+          opts.lineaCodigo !== null
+            ? defPorSemDeptoLinea.get(
+                `${sem.yearWeek}:${opts.departamentoId}:${opts.lineaCodigo}`
+              ) || 0
+            : defPorSemDepto.get(`${sem.yearWeek}:${opts.departamentoId}`) || 0;
+        const prod =
+          prodPorSemDepto.get(`${sem.yearWeek}:${opts.departamentoId}`)?.prod || 0;
+        return {
+          anioIso: sem.anioIso,
+          semanaIso: sem.semanaIso,
+          yearWeek: sem.yearWeek,
+          defectos: defs,
+          produccion: prod,
+          porcentaje: prod > 0 ? Number(((defs / prod) * 100).toFixed(2)) : 0,
+        };
+      });
+
+      const fuenteAnual = opts.lineaCodigo !== null ? anualAcabadoRows : anualAggRows;
+      const topAnualMap = new Map<number, KpiTopDefectoItem>();
+      for (const r of fuenteAnual) {
+        if (r.defDeptoId !== opts.departamentoId) continue;
+        if (
+          opts.lineaCodigo !== null &&
+          normalizarLineaProd(r.lineaTexto) !== opts.lineaCodigo
+        ) {
+          continue;
+        }
+        const defInfo = mapaDefecto.get(r.defectoId);
+        if (!defInfo) continue;
+        const pares = Number(r.totalPares) || 0;
+        let entry = topAnualMap.get(defInfo.clave);
+        if (!entry) {
+          entry = {
+            clave: defInfo.clave,
+            defecto: defInfo.defecto,
+            clasificacion: defInfo.clasificacion,
+            totalPares: 0,
+          };
+          topAnualMap.set(defInfo.clave, entry);
+        }
+        entry.totalPares += pares;
+      }
+
+      const top10Anual = Array.from(topAnualMap.values())
+        .sort((a, b) => b.totalPares - a.totalPares)
+        .slice(0, 10);
+
+      return {
+        fichaId: opts.fichaId,
+        departamentoId: opts.departamentoId,
+        codigo: opts.codigo,
+        nombre: opts.nombre,
+        lineaCodigo: opts.lineaCodigo,
+        esAcabadoPorLinea: opts.esAcabadoPorLinea,
+        kpis: {
+          semana: objetivo.semanaIso,
+          anio: objetivo.anioIso,
+          defectosTotales,
+          produccionLograda,
+          indiceDefectosPct,
+          metaDefectoPct: opts.metaDefectoPct,
+        },
+        desgloseCaptura,
+        eficienciaInspector: {
+          defectosEnOtrasAreas,
+          devoluciones,
+          porcentajeEficiencia,
+        },
+        topDefectosSemana,
+        topDefectosApilados,
+        tendenciaSemanal,
+        top10Anual,
+      };
+    };
+
+    const fichas: KpiFichaDepartamento[] = [];
+    for (const cfg of deptosReporte) {
+      const deptoId = cfg.departamentoId!;
+      if (params.departamentoId && params.departamentoId !== deptoId) continue;
+
+      const esAcabado = cfg.codigo.toUpperCase().includes("ACABADO");
+
+      if (!params.lineaId) {
+        fichas.push(
+          construirFicha({
+            fichaId: `DEPTO:${deptoId}:GENERAL`,
+            departamentoId: deptoId,
+            codigo: cfg.codigo,
+            nombre: cfg.nombre,
+            lineaCodigo: null,
+            esAcabadoPorLinea: false,
+            metaDefectoPct: cfg.metaDefectoPct,
+          })
+        );
+      }
+
+      if (esAcabado) {
+        const lineasSet = new Set<string>(["L1", "L2"]);
+        for (const r of anualAcabadoRows) {
+          const lin = normalizarLineaProd(r.lineaTexto);
+          if (lin) lineasSet.add(lin);
+        }
+        const lineasOrdenadas = Array.from(lineasSet).sort((a, b) =>
+          a.localeCompare(b, "es", { numeric: true })
+        );
+        for (const linCod of lineasOrdenadas) {
+          fichas.push(
+            construirFicha({
+              fichaId: `DEPTO:${deptoId}:${linCod}`,
+              departamentoId: deptoId,
+              codigo: cfg.codigo,
+              nombre: `${cfg.nombre} — Línea ${linCod.slice(1)}`,
+              lineaCodigo: linCod,
+              esAcabadoPorLinea: true,
+              metaDefectoPct: cfg.metaDefectoPct,
+            })
+          );
+        }
+      }
+    }
+
+    const puntoActualPlanta =
+      tendenciaGeneralPlanta[tendenciaGeneralPlanta.length - 1];
+
+    return {
+      semana: {
+        anioIso: objetivo.anioIso,
+        semanaIso: objetivo.semanaIso,
+        yearWeek: objetivo.yearWeek,
+        codigo: objetivo.codigo,
+        fechaInicio: objetivo.fechaInicio,
+        fechaFin: objetivo.fechaFin,
+        label: objetivo.label,
+      },
+      ultimaConcluida: {
+        anioIso: enCursoPlanta.anioIso,
+        semanaIso: enCursoPlanta.semanaIso,
+        yearWeek: enCursoPlanta.yearWeek,
+      },
+      aniosDisponibles,
+      lineasDisponibles: [
+        { id: 1, codigo: "L1", nombre: "Línea 1" },
+        { id: 2, codigo: "L2", nombre: "Línea 2" },
+      ],
+      departamentosCatalogo: deptosReporte.map((c) => ({
+        id: c.departamentoId!,
+        codigo: c.codigo,
+        nombre: c.nombre,
+      })),
+      resumenPlanta: {
+        defectosTotales: puntoActualPlanta?.defectos || 0,
+        produccionTotal: puntoActualPlanta?.produccion || 0,
+        indiceGeneralPct: puntoActualPlanta?.porcentaje || 0,
+      },
+      tendenciaGeneralPlanta,
+      tendenciaCsc,
+      fichas,
+    };
+  }
+}
+
+export const kpisService = new KpisService();

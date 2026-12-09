@@ -13,6 +13,7 @@ import { legacySyncAdminRouter } from "../modules/inspecciones/legacy-sync.route
 import { lotesSyncAdminRouter } from "../modules/lotes/lotes-sync.routes";
 import { proyeccionRouter } from "../modules/proyeccion/proyeccion.routes";
 import { datosGRouter } from "../modules/datos-g/datos-g.routes";
+import { kpisRouter } from "../modules/kpis/kpis.routes";
 
 const router = Router();
 
@@ -32,5 +33,6 @@ router.use("/admin/legacy-sync", legacySyncAdminRouter);
 router.use("/admin/lotes-sync", lotesSyncAdminRouter);
 router.use("/proyeccion", proyeccionRouter);
 router.use("/datos-g", datosGRouter);
+router.use("/kpis", kpisRouter);
 
 export const v1Router = router;
