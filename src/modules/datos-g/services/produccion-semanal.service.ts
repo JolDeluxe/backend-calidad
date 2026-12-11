@@ -16,10 +16,12 @@ import {
   validarYObtenerSemanaOperativa,
 } from "./datos-g-calendario.utils";
 import {
+  CLAVE_META_GENERAL_REPORTE,
   obtenerCapacidadesDatosG,
   obtenerLineasActivasDatosG,
   resolverConfiguracionDepartamentosEnSemana,
   resolverLineaActivaDatosG,
+  resolverMetaGeneralEnSemana,
 } from "./datos-g-config.utils";
 
 export class ProduccionSemanalService {
@@ -320,8 +322,9 @@ export class ProduccionSemanalService {
     const { objetivo } = resolverSemanaObjetivoJunta(params.anioIso, params.semanaIso);
     const { lineasDisponibles, lineaActiva } = await resolverLineaActivaDatosG(params.lineaId);
 
-    const [departamentosConfig, historialVigencias] = await Promise.all([
+    const [departamentosConfig, metaGeneralPct, historialVigencias] = await Promise.all([
       resolverConfiguracionDepartamentosEnSemana(objetivo.yearWeek, lineaActiva?.id),
+      resolverMetaGeneralEnSemana(objetivo.yearWeek),
       prisma.configuracionReporteDeptoVigencia.findMany({
         take: 40,
         orderBy: [{ vigenteDesdeYearWeek: "desc" }, { fechaActualizacion: "desc" }],
@@ -343,14 +346,17 @@ export class ProduccionSemanalService {
         codigo: objetivo.codigo,
         label: objetivo.label,
       },
+      metaGeneralPct,
       departamentos: departamentosConfig,
       historialVigencias: historialVigencias.map((v) => ({
         id: v.id,
         claveDeptoReporte: v.claveDeptoReporte,
         departamentoNombre:
-          v.departamento?.nombre ||
-          v.departamentoNombreExterno ||
-          v.claveDeptoReporte,
+          v.claveDeptoReporte === CLAVE_META_GENERAL_REPORTE
+            ? "TOTAL GENERAL"
+            : v.departamento?.nombre ||
+              v.departamentoNombreExterno ||
+              v.claveDeptoReporte,
         anioIsoVigencia: v.anioIsoVigencia,
         semanaIsoVigencia: v.semanaIsoVigencia,
         vigenteDesdeYearWeek: v.vigenteDesdeYearWeek,
@@ -398,9 +404,10 @@ export class ProduccionSemanalService {
       clavesSet.add(c.claveDeptoReporte);
     }
 
-    const estadoPrevioEfectivo = await resolverConfiguracionDepartamentosEnSemana(
-      semanaVig.yearWeek
-    );
+    const [estadoPrevioEfectivo, metaGeneralPrevia] = await Promise.all([
+      resolverConfiguracionDepartamentosEnSemana(semanaVig.yearWeek),
+      resolverMetaGeneralEnSemana(semanaVig.yearWeek),
+    ]);
     const previoMap = new Map(estadoPrevioEfectivo.map((p) => [p.claveDeptoReporte, p]));
 
     return prisma.$transaction(async (tx) => {
@@ -488,6 +495,44 @@ export class ProduccionSemanalService {
           metaDefectoPct:
             guardado.metaDefectoPct !== null ? Number(guardado.metaDefectoPct) : null,
           vigenteDesdeYearWeek: guardado.vigenteDesdeYearWeek,
+        };
+      }
+
+      if (body.metaGeneralPct !== undefined) {
+        valoresAnteriores[CLAVE_META_GENERAL_REPORTE] = { metaDefectoPct: metaGeneralPrevia };
+        const guardadoGeneral = await tx.configuracionReporteDeptoVigencia.upsert({
+          where: {
+            unique_cfg_clave_vigencia: {
+              claveDeptoReporte: CLAVE_META_GENERAL_REPORTE,
+              vigenteDesdeYearWeek: semanaVig.yearWeek,
+            },
+          },
+          create: {
+            claveDeptoReporte: CLAVE_META_GENERAL_REPORTE,
+            departamentoId: null,
+            departamentoCodigoExterno: "GENERAL",
+            departamentoNombreExterno: "TOTAL GENERAL",
+            anioIsoVigencia: semanaVig.anioIso,
+            semanaIsoVigencia: semanaVig.semanaIso,
+            vigenteDesdeYearWeek: semanaVig.yearWeek,
+            incluirEnReporte: false,
+            ordenReporte: 9999,
+            metaDefectoPct: body.metaGeneralPct,
+            motivo: motivoFinal,
+            creadoPor: usuarioId,
+          },
+          update: {
+            metaDefectoPct: body.metaGeneralPct,
+            motivo: motivoFinal,
+            actualizadoPor: usuarioId,
+          },
+        });
+        valoresPosteriores[CLAVE_META_GENERAL_REPORTE] = {
+          metaDefectoPct:
+            guardadoGeneral.metaDefectoPct !== null
+              ? Number(guardadoGeneral.metaDefectoPct)
+              : null,
+          vigenteDesdeYearWeek: guardadoGeneral.vigenteDesdeYearWeek,
         };
       }
 

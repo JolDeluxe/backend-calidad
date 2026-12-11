@@ -14,6 +14,29 @@ export interface CapacidadesDatosG {
   puedeConfigurarMetricas: boolean;
 }
 
+export const CLAVE_META_GENERAL_REPORTE = "GENERAL";
+export const META_GENERAL_DEFAULT_PCT = 4.0;
+
+/**
+ * Resuelve la meta general anual vigente en una semana (`targetYearWeek`).
+ * Si no existe configuración explícita, retorna el valor oficial por defecto (4.00%).
+ */
+export async function resolverMetaGeneralEnSemana(targetYearWeek: number): Promise<number> {
+  const vig = await prisma.configuracionReporteDeptoVigencia.findFirst({
+    where: {
+      claveDeptoReporte: CLAVE_META_GENERAL_REPORTE,
+      vigenteDesdeYearWeek: { lte: targetYearWeek },
+    },
+    orderBy: [{ vigenteDesdeYearWeek: "desc" }, { id: "desc" }],
+    select: { metaDefectoPct: true },
+  });
+
+  if (vig && vig.metaDefectoPct !== null) {
+    return Number(vig.metaDefectoPct);
+  }
+  return META_GENERAL_DEFAULT_PCT;
+}
+
 export interface ConfiguracionDeptoResuelta {
   claveDeptoReporte: string;
   departamentoId: number | null;
@@ -239,6 +262,7 @@ export async function resolverConfiguracionDepartamentosEnSemana(
     }),
     prisma.configuracionReporteDeptoVigencia.findMany({
       where: {
+        claveDeptoReporte: { not: CLAVE_META_GENERAL_REPORTE },
         vigenteDesdeYearWeek: { lte: targetYearWeek },
       },
       orderBy: [
@@ -248,6 +272,9 @@ export async function resolverConfiguracionDepartamentosEnSemana(
       ],
     }),
     prisma.configuracionReporteDeptoVigencia.findMany({
+      where: {
+        claveDeptoReporte: { not: CLAVE_META_GENERAL_REPORTE },
+      },
       orderBy: [
         { claveDeptoReporte: "asc" },
         { vigenteDesdeYearWeek: "desc" },

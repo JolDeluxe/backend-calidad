@@ -131,6 +131,12 @@ export const guardarConfiguracionVigenciaBodySchema = z.object({
   }),
   permitirCorreccionHistorica: z.boolean().optional(),
   motivoCorreccionHistorica: z.string().trim().max(255).optional(),
+  metaGeneralPct: z
+    .number({ invalid_type_error: "La meta general debe ser numérica" })
+    .min(0, "La meta general no puede ser negativa")
+    .max(100, "La meta general no puede exceder 100%")
+    .nullable()
+    .optional(),
   configuraciones: z
     .array(itemConfiguracionDeptoVigenciaSchema)
     .min(1, "Debe enviar al menos una configuración de departamento")

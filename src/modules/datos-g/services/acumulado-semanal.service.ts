@@ -11,6 +11,7 @@ import {
   obtenerCapacidadesDatosG,
   resolverConfiguracionDepartamentosEnSemana,
   resolverLineaActivaDatosG,
+  resolverMetaGeneralEnSemana,
   resolverMetaVigenteEnSemana,
   type CapacidadesDatosG,
   type LineaDatosGItem,
@@ -368,6 +369,7 @@ export class AcumuladoSemanalService {
     const [
       capacidades,
       configsResueltas,
+      metaGeneralAnualPct,
       vigenciasDb,
       produccionesDb,
       defectosPorSemanaRows,
@@ -375,6 +377,7 @@ export class AcumuladoSemanalService {
     ] = await Promise.all([
       obtenerCapacidadesDatosG(params.usuarioId),
       resolverConfiguracionDepartamentosEnSemana(objetivo.yearWeek, lineaActiva?.id),
+      resolverMetaGeneralEnSemana(objetivo.yearWeek),
       prisma.configuracionReporteDeptoVigencia.findMany({
         where: {
           vigenteDesdeYearWeek: { lte: hastaYearWeekAcumulado },
@@ -772,14 +775,9 @@ export class AcumuladoSemanalService {
           : produccionTotal === 0 && sumaDefectos === 0
             ? 0
             : null;
-      const metaPonderadaSemana = calcularMetaPonderadaPorProduccion(entradasPonderacionSemana);
-      const metaDefectoPct = metaPonderadaSemana.completa
-        ? metaPonderadaSemana.metaPonderadaPct
-        : null;
+      const metaDefectoPct = metaGeneralAnualPct;
       const cumpleMeta =
-        porcentajeDefecto !== null && metaDefectoPct !== null
-          ? porcentajeDefecto <= metaDefectoPct
-          : null;
+        porcentajeDefecto !== null ? porcentajeDefecto <= metaDefectoPct : null;
 
       return {
         anioIso: sem.anioIso,
@@ -831,10 +829,7 @@ export class AcumuladoSemanalService {
         : null;
     const acumuladoGlobalCompleto =
       filasDepartamentos.length > 0 && deptosConAcumuladoIncompleto.length === 0;
-    const metaPonderadaGlobal = calcularMetaPonderadaPorProduccion(acumuladoGlobalEntradas);
-    const metaAcumuladaPonderadaGlobalPct = metaPonderadaGlobal.completa
-      ? metaPonderadaGlobal.metaPonderadaPct
-      : null;
+    const metaAcumuladaPonderadaGlobalPct = metaGeneralAnualPct;
 
     const pendientesIdentificacion: PendienteIdentificacionItem[] = [];
 
@@ -981,10 +976,10 @@ export class AcumuladoSemanalService {
           defectosTotalesPeriodo: totalDefPeriodo,
           porcentajeAcumulado: porcentajeAcumuladoGlobal,
           metaAcumuladaPonderadaPct: metaAcumuladaPonderadaGlobalPct,
-          metaAcumuladaCompleta: metaPonderadaGlobal.completa,
-          semanasSinMetaCount: metaPonderadaGlobal.entradasSinMeta,
+          metaAcumuladaCompleta: true,
+          semanasSinMetaCount: 0,
           cumpleMetaGeneralAcumulado:
-            porcentajeAcumuladoGlobal !== null && metaAcumuladaPonderadaGlobalPct !== null
+            porcentajeAcumuladoGlobal !== null
               ? porcentajeAcumuladoGlobal <= metaAcumuladaPonderadaGlobalPct
               : null,
           acumuladoCompleto: acumuladoGlobalCompleto,
