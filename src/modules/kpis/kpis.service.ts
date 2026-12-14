@@ -6,6 +6,7 @@ import {
 } from "../datos-g/services/datos-g-calendario.utils";
 import {
   resolverConfiguracionDepartamentosEnSemana,
+  resolverMetaGeneralEnSemana,
 } from "../datos-g/services/datos-g-config.utils";
 
 export interface KpiTopDefectoItem {
@@ -87,6 +88,7 @@ export interface KpisReporteResponse {
     defectosTotales: number;
     produccionTotal: number;
     indiceGeneralPct: number;
+    metaGeneralPct: number;
   };
   tendenciaGeneralPlanta: KpiTendenciaPunto[];
   tendenciaCsc: KpiTendenciaPunto[];
@@ -148,6 +150,7 @@ export class KpisService {
       defectosCatalogoDb,
       produccionesVentana,
       aniosProdDb,
+      metaGeneralPct,
     ] = await Promise.all([
       resolverConfiguracionDepartamentosEnSemana(objetivo.yearWeek),
       prisma.departamento.findMany({
@@ -173,6 +176,7 @@ export class KpisService {
         select: { anioIso: true },
         distinct: ["anioIso"],
       }),
+      resolverMetaGeneralEnSemana(objetivo.yearWeek),
     ]);
 
     const deptoAcabado = deptosCatalogoDb.find((d) =>
@@ -611,6 +615,7 @@ export class KpisService {
         defectosTotales: puntoActualPlanta?.defectos || 0,
         produccionTotal: puntoActualPlanta?.produccion || 0,
         indiceGeneralPct: puntoActualPlanta?.porcentaje || 0,
+        metaGeneralPct,
       },
       tendenciaGeneralPlanta,
       tendenciaCsc,
