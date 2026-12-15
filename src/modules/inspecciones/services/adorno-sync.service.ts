@@ -1152,8 +1152,12 @@ export class AdornoSyncService {
           (row.lineaTxt === null || existing.linea === row.lineaTxt);
 
         const mismoUsuarioExacto = (existing.usuarioTexto || '').trim() === row.usuarioTexto;
+        const mismoInspectorCabeceraExacto =
+          !existing.detalle?.inspeccion ||
+          esLegacyPreexistente ||
+          (existing.detalle.inspeccion.inspectorTexto || '').trim() === row.usuarioTexto;
 
-        if (existing.hashFila === row.hashFila && mismoUsuarioExacto) {
+        if (existing.hashFila === row.hashFila && mismoUsuarioExacto && mismoInspectorCabeceraExacto) {
           yaExistentesOmitidos++;
         } else if (esLegacyPreexistente && existing.defectoClave !== 9999 && mismoTxtLegacy) {
           // Registros históricos ADO-1..N ya identificados en catálogo no se alteran si el TXT no cambió
@@ -1235,9 +1239,16 @@ export class AdornoSyncService {
                   eliminadoEn: null,
                   fechaInspeccion: { gte: dayStart, lte: dayEnd },
                 },
-                select: { id: true },
+                select: { id: true, inspectorTexto: true },
               });
               if (existingHeader) {
+                if ((existingHeader.inspectorTexto ?? null) !== inspectorTextoVal) {
+                  await checkShouldAbort('BEFORE_UPDATE_HEADER_CASE');
+                  await tx.inspeccionCabecera.update({
+                    where: { id: existingHeader.id },
+                    data: { inspectorTexto: inspectorTextoVal, actualizadoPor: superAdminId },
+                  });
+                }
                 headerCache.set(sessionKey, existingHeader.id);
                 return existingHeader.id;
               }
