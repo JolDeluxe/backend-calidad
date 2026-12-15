@@ -66,6 +66,17 @@ export interface KpiFichaDepartamento {
   top10Anual: KpiTopDefectoItem[];
 }
 
+export interface KpiTopCorteAdornoItem {
+  defectoId: number;
+  clave: number;
+  nombre: string;
+  departamentoId: number;
+  departamentoCodigo: string;
+  departamentoNombre: string;
+  pares: number;
+  porcentaje: number;
+}
+
 export interface KpisReporteResponse {
   semana: {
     anioIso: number;
@@ -92,6 +103,7 @@ export interface KpisReporteResponse {
   };
   tendenciaGeneralPlanta: KpiTendenciaPunto[];
   tendenciaCsc: KpiTendenciaPunto[];
+  top10CorteAdorno: KpiTopCorteAdornoItem[];
   fichas: KpiFichaDepartamento[];
 }
 
@@ -634,6 +646,53 @@ export class KpisService {
     const puntoActualPlanta =
       tendenciaGeneralPlanta[tendenciaGeneralPlanta.length - 1];
 
+    // Top 10 Defectos de CORTE - ADORNO (semana objetivo, departamentos incluidos en planta)
+    const topCorteAdornoMap = new Map<
+      string,
+      { defectoId: number; deptoId: number; pares: number }
+    >();
+    let totalParesCorteAdorno = 0;
+
+    for (const r of semanaAggRows) {
+      if (!idsIncluidos.has(r.defDeptoId)) continue;
+      const pares = Number(r.totalPares) || 0;
+      if (pares <= 0) continue;
+      totalParesCorteAdorno += pares;
+      const key = `${r.defDeptoId}:${r.defectoId}`;
+      const prev = topCorteAdornoMap.get(key) || {
+        defectoId: r.defectoId,
+        deptoId: r.defDeptoId,
+        pares: 0,
+      };
+      prev.pares += pares;
+      topCorteAdornoMap.set(key, prev);
+    }
+
+    const mapaDeptoCatalogo = new Map(deptosCatalogoDb.map((d) => [d.id, d]));
+
+    const top10CorteAdorno: KpiTopCorteAdornoItem[] = Array.from(
+      topCorteAdornoMap.values()
+    )
+      .sort((a, b) => b.pares - a.pares)
+      .slice(0, 10)
+      .map((item) => {
+        const def = mapaDefecto.get(item.defectoId);
+        const depto = mapaDeptoCatalogo.get(item.deptoId);
+        return {
+          defectoId: item.defectoId,
+          clave: def?.clave ?? 0,
+          nombre: def?.defecto ?? `Defecto #${item.defectoId}`,
+          departamentoId: item.deptoId,
+          departamentoCodigo: depto?.codigo ?? String(item.deptoId),
+          departamentoNombre: depto?.nombre ?? `Depto #${item.deptoId}`,
+          pares: item.pares,
+          porcentaje:
+            totalParesCorteAdorno > 0
+              ? Number(((item.pares / totalParesCorteAdorno) * 100).toFixed(2))
+              : 0,
+        };
+      });
+
     return {
       semana: {
         anioIso: objetivo.anioIso,
@@ -667,6 +726,7 @@ export class KpisService {
       },
       tendenciaGeneralPlanta,
       tendenciaCsc,
+      top10CorteAdorno,
       fichas,
     };
   }
