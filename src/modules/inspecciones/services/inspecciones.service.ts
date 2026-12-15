@@ -1467,10 +1467,11 @@ export class InspeccionesService {
 
         const efectivos = await permissionsService.getPermisosEfectivos(usuarioDb.id);
         const permisosActuales = efectivos.permisos;
+        const rolDbUpper = usuarioDb.rol?.codigo.toUpperCase() || "";
         const inspectorSigueActivo =
           usuarioDb.estado === "ACTIVO" &&
           usuarioDb.rol?.estado === "ACTIVO" &&
-          usuarioDb.rol?.codigo.toUpperCase() === "INSPECTOR" &&
+          (rolDbUpper === "INSPECTOR" || rolDbUpper === "INSPECTOR_ADMIN") &&
           permisosActuales.includes("defectos.capturar");
 
         let requiereRevision = false;
@@ -2800,7 +2801,7 @@ export class InspeccionesService {
       where: {
         estado: "ACTIVO",
         rol: {
-          codigo: "INSPECTOR",
+          codigo: { in: ["INSPECTOR", "INSPECTOR_ADMIN"] },
           estado: "ACTIVO",
         },
         ...(deptosFiltroIds

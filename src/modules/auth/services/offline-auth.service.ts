@@ -291,8 +291,8 @@ export class OfflineAuthService {
       if (!u.rol || u.rol.estado !== "ACTIVO") continue;
 
       const rolCodigo = u.rol.codigo.toUpperCase();
-      // Solo usuarios con rol INSPECTOR y permiso efectivo defectos.capturar pueden realizar capturas de piso
-      if (rolCodigo !== "INSPECTOR") continue;
+      // Solo usuarios con rol INSPECTOR / INSPECTOR_ADMIN y permiso efectivo defectos.capturar pueden realizar capturas de piso
+      if (rolCodigo !== "INSPECTOR" && rolCodigo !== "INSPECTOR_ADMIN") continue;
 
       const efectivos = await permissionsService.getPermisosEfectivos(u.id);
       const permisosEfectivos = efectivos.permisos;

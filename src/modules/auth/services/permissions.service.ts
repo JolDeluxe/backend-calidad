@@ -92,7 +92,7 @@ export class PermissionsService {
   async hasDepartmentScope(usuarioId: number, departamentoId: number): Promise<boolean> {
     const efectivos = await this.getPermisosEfectivos(usuarioId);
     // Roles globales y con alcance general tienen alcance total sobre todos los departamentos
-    const rolesGlobales = ["SUPER_ADMIN", "ADMIN", "COORD", "VISUALIZADOR"];
+    const rolesGlobales = ["SUPER_ADMIN", "ADMIN", "COORD", "VISUALIZADOR", "INSPECTOR_ADMIN"];
     if (
       rolesGlobales.includes(efectivos.rolCodigo) ||
       efectivos.permisos.includes("defectos.consultar_departamento")

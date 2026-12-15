@@ -40,7 +40,7 @@ router.get(
 router.get(
   "/matriz-visibilidad",
   authenticateOrTerminal,
-  requireRole(["SUPER_ADMIN", "ADMIN", "VISUALIZADOR", "INSPECTOR"]),
+  requireRole(["SUPER_ADMIN", "ADMIN", "COORD", "VISUALIZADOR", "INSPECTOR", "INSPECTOR_ADMIN"]),
   (req, res, next) => defectosController.getMatrizVisibilidad(req, res, next)
 );
 

@@ -8,7 +8,7 @@ import {
   semanaQuerySchema,
 } from "./datos-g.schema";
 
-const ROLES_DATOS_G = ["SUPER_ADMIN", "ADMIN", "COORD"];
+const ROLES_DATOS_G = ["SUPER_ADMIN", "ADMIN", "COORD", "INSPECTOR_ADMIN"];
 
 const router = Router();
 

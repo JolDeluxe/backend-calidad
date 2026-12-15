@@ -255,7 +255,7 @@ export class UsersService {
         const nuevoRol = await tx.rol.findUnique({ where: { id: input.rolId } });
         if (
           nuevoRol &&
-          ["SUPER_ADMIN", "ADMIN", "COORD", "VISUALIZADOR"].includes(nuevoRol.codigo)
+          ["SUPER_ADMIN", "ADMIN", "COORD", "VISUALIZADOR", "INSPECTOR_ADMIN"].includes(nuevoRol.codigo)
         ) {
           await tx.usuarioDepartamento.deleteMany({
             where: { usuarioId: id },
@@ -329,6 +329,7 @@ export class UsersService {
       ADMIN: 2,
       COORD: 3,
       INSPECTOR: 4,
+      INSPECTOR_ADMIN: 4,
       VISUALIZADOR: 5,
     };
 

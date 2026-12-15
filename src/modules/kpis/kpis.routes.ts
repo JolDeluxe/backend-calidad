@@ -12,7 +12,7 @@ import {
 const router = Router();
 
 router.use(authenticate);
-router.use(requireRole(["SUPER_ADMIN", "ADMIN", "COORD", "VISUALIZADOR"]));
+router.use(requireRole(["SUPER_ADMIN", "ADMIN", "COORD", "VISUALIZADOR", "INSPECTOR_ADMIN"]));
 
 router.get(
   "/semana",
@@ -30,14 +30,14 @@ router.get(
 
 router.put(
   "/calidad-csc",
-  requireRole(["SUPER_ADMIN", "ADMIN", "COORD"]),
+  requireRole(["SUPER_ADMIN", "ADMIN", "COORD", "INSPECTOR_ADMIN"]),
   validate({ body: guardarCalidadCscBodySchema }),
   (req, res, next) => kpisController.putCalidadCsc(req, res, next)
 );
 
 router.post(
   "/sincronizar-archivos",
-  requireRole(["SUPER_ADMIN", "ADMIN", "COORD"]),
+  requireRole(["SUPER_ADMIN", "ADMIN", "COORD", "INSPECTOR_ADMIN"]),
   (req, res, next) => kpisController.postSincronizarArchivos(req, res, next)
 );
 

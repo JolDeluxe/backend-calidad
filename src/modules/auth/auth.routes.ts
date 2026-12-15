@@ -53,8 +53,19 @@ router.get("/usuarios-login", async (_req, res, next) => {
       orderBy: { nombre: "asc" },
     });
 
-    const inspectores = usuarios.filter((u) => u.rol.codigo === "INSPECTOR");
-    const administradores = usuarios.filter((u) => u.rol.codigo !== "INSPECTOR");
+    const ROLES_INSPECTOR_LOGIN = new Set(["INSPECTOR", "INSPECTOR_ADMIN"]);
+    const inspectores = usuarios
+      .filter((u) => ROLES_INSPECTOR_LOGIN.has(u.rol.codigo))
+      .map((u) => ({
+        ...u,
+        // Presentación unificada en login: INSPECTOR_ADMIN se muestra como Inspector de Calidad normal
+        rol: {
+          id: u.rol.id,
+          codigo: "INSPECTOR",
+          nombre: "Inspector de Calidad",
+        },
+      }));
+    const administradores = usuarios.filter((u) => !ROLES_INSPECTOR_LOGIN.has(u.rol.codigo));
 
     return sendSuccess(
       res,
@@ -89,7 +100,7 @@ router.get(
 router.post(
   "/offline-token",
   authenticate,
-  requireRole(["INSPECTOR"]),
+  requireRole(["INSPECTOR", "INSPECTOR_ADMIN"]),
   requireTerminal,
   async (req, res, next) => {
     try {

@@ -39,22 +39,22 @@ router.post(
 
 router.use(authenticate);
 
-// Métricas agregadas del Dashboard de inicio (SUPER_ADMIN, ADMIN y COORD)
+// Métricas agregadas del Dashboard de inicio (SUPER_ADMIN, ADMIN, COORD e INSPECTOR_ADMIN)
 router.get(
   "/dashboard-metricas",
-  requireRole(["SUPER_ADMIN", "ADMIN", "COORD"]),
+  requireRole(["SUPER_ADMIN", "ADMIN", "COORD", "INSPECTOR_ADMIN"]),
   (req, res, next) => inspeccionesController.getDashboardMetricas(req, res, next)
 );
 
 // Registrar nueva inspección de defectos:
 // 1. Debe estar autenticado (authenticate a nivel de router).
-// 2. Exclusivo para rol INSPECTOR: Se bloquea explícitamente a SUPER_ADMIN, ADMIN y COORD.
+// 2. Exclusivo para roles INSPECTOR e INSPECTOR_ADMIN: Se bloquea explícitamente a SUPER_ADMIN, ADMIN y COORD.
 // 3. Exige terminal física vinculada y activa mediante requireTerminal.
 // 4. Exige permiso granular defectos.capturar.
 // 5. Valida el cuerpo de la petición. Soporta encabezado opcional Idempotency-Key.
 router.post(
   "/",
-  requireRole(["INSPECTOR"]),
+  requireRole(["INSPECTOR", "INSPECTOR_ADMIN"]),
   requireTerminal,
   requirePermission("defectos.capturar"),
   validate({ body: createInspeccionSchema }),

@@ -72,7 +72,8 @@ export const resolverAlcanceHistorial = async (
       efectivos.rolCodigo === "SUPER_ADMIN" ||
       efectivos.rolCodigo === "ADMIN" ||
       efectivos.rolCodigo === "COORD" ||
-      efectivos.rolCodigo === "VISUALIZADOR";
+      efectivos.rolCodigo === "VISUALIZADOR" ||
+      efectivos.rolCodigo === "INSPECTOR_ADMIN";
 
     let departamentosAlcanceIds: number[] = [];
 

@@ -24,7 +24,9 @@ export class InspeccionesController {
   async cancelarDetalle(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const alcance = res.locals.alcanceHistorial as AlcanceHistorial | undefined;
-      if (alcance && !alcance.general && !req.terminal?.id) {
+      const restringidoATerminal =
+        Boolean(alcance && (!alcance.general || alcance.rolCodigo === "INSPECTOR_ADMIN"));
+      if (restringidoATerminal && !req.terminal?.id) {
         throw new ForbiddenError(
           "Acceso denegado: requiere terminal física vinculada y activa para eliminar defectos"
         );
@@ -33,7 +35,7 @@ export class InspeccionesController {
       const resultado = await inspeccionesService.cancelarDetalleInspeccion(Number(req.params.id), {
         usuarioId: req.user!.usuarioId,
         motivo: motivoVal || "Eliminación de defecto en estación",
-        terminalPermitidaId: alcance && !alcance.general ? req.terminal!.id : undefined,
+        terminalPermitidaId: restringidoATerminal ? req.terminal!.id : undefined,
         reqInfo: reqInfoDe(req),
       });
       sendSuccess(res, resultado, "Registro de defecto eliminado exitosamente");
@@ -45,7 +47,9 @@ export class InspeccionesController {
   async recuperarDetalle(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const alcance = res.locals.alcanceHistorial as AlcanceHistorial | undefined;
-      if (alcance && !alcance.general && !req.terminal?.id) {
+      const restringidoATerminal =
+        Boolean(alcance && (!alcance.general || alcance.rolCodigo === "INSPECTOR_ADMIN"));
+      if (restringidoATerminal && !req.terminal?.id) {
         throw new ForbiddenError(
           "Acceso denegado: requiere terminal física vinculada y activa para recuperar defectos"
         );
@@ -54,7 +58,7 @@ export class InspeccionesController {
       const resultado = await inspeccionesService.recuperarDetalleInspeccion(Number(req.params.id), {
         usuarioId: req.user!.usuarioId,
         motivo: motivoVal || "Recuperación de defecto en estación",
-        terminalPermitidaId: alcance && !alcance.general ? req.terminal!.id : undefined,
+        terminalPermitidaId: restringidoATerminal ? req.terminal!.id : undefined,
         reqInfo: reqInfoDe(req),
       });
       sendSuccess(res, resultado, "Registro de defecto recuperado exitosamente");
@@ -109,9 +113,23 @@ export class InspeccionesController {
       throw new ForbiddenError("Acceso denegado: falta el permiso 'defectos.eliminar' para ver registros eliminados");
     }
 
-    // 1. Roles con alcance global (SUPER_ADMIN, ADMIN, COORD, VISUALIZADOR):
-    // Acceso total a todos los departamentos. Pueden consultar libremente cualquier departamento o todos.
+    // 1. Roles con alcance global (SUPER_ADMIN, ADMIN, COORD, VISUALIZADOR, INSPECTOR_ADMIN):
+    // Acceso total en /registro (consultas por departamento/periodo sin terminalId).
+    // Para INSPECTOR_ADMIN, las consultas por terminal (/inspecciones?terminalId=...) permanecen
+    // estrictamente acotadas a su terminal física vinculada.
     if (alcance.general) {
+      if (alcance.rolCodigo === "INSPECTOR_ADMIN" && q.terminalId !== undefined) {
+        if (!req.terminal?.id) {
+          throw new ForbiddenError(
+            "Acceso denegado: requiere terminal física vinculada y activa para consultar inspecciones de su estación"
+          );
+        }
+        if (Number(q.terminalId) !== req.terminal.id) {
+          throw new ForbiddenError(
+            "Acceso denegado: no tiene permiso para consultar registros de otra terminal"
+          );
+        }
+      }
       return {
         periodo: q.periodo || "ultimos",
         busqueda: q.busqueda || undefined,

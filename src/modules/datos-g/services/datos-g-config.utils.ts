@@ -93,7 +93,7 @@ export function obtenerOrdenPredeterminado(codigo: string, fallbackId?: number |
   return 500 + (fallbackId || 0);
 }
 
-const ROLES_DATOS_G_COMPLETO = new Set(["SUPER_ADMIN", "ADMIN", "COORD"]);
+const ROLES_DATOS_G_COMPLETO = new Set(["SUPER_ADMIN", "ADMIN", "COORD", "INSPECTOR_ADMIN"]);
 
 /**
  * Obtiene las capacidades efectivas del usuario desde el backend (rol + excepciones individuales UsuarioPermiso).
