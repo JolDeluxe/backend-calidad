@@ -923,6 +923,9 @@ export class KpisService {
           archivo: true,
           estado: true,
           detalleErrores: true,
+          registrosDetectados: true,
+          registrosInsertados: true,
+          registrosActualizados: true,
         },
       }),
       adornoSyncSchedulerService.isLegacySyncActive(ahora),
@@ -934,7 +937,16 @@ export class KpisService {
 
     const adornoActivo = Boolean(lockAdorno?.expiraEn && lockAdorno.expiraEn > ahora);
 
-    const estadoPorArchivo = new Map<string, { estado: string; error: string | null }>();
+    const estadoPorArchivo = new Map<
+      string,
+      {
+        estado: string;
+        error: string | null;
+        detectados: number;
+        insertados: number;
+        actualizados: number;
+      }
+    >();
     for (const row of legacyRows) {
       if (!estadoPorArchivo.has(row.archivo)) {
         const errText =
@@ -946,16 +958,36 @@ export class KpisService {
         estadoPorArchivo.set(row.archivo, {
           estado: row.estado,
           error: errText,
+          detectados: row.registrosDetectados,
+          insertados: row.registrosInsertados,
+          actualizados: row.registrosActualizados,
         });
       }
     }
 
     const errores: string[] = [];
+    const cambiosArchivos: Array<{
+      archivo: string;
+      insertados: number;
+      actualizados: number;
+    }> = [];
     let legacyCompletados = 0;
+    let totalInsertados = 0;
+    let totalActualizados = 0;
+
     for (const archivo of archivosLegacy) {
       const info = estadoPorArchivo.get(archivo);
       if (info && (info.estado === "EXITOSO" || info.estado === "FALLIDO")) {
         legacyCompletados++;
+        totalInsertados += info.insertados;
+        totalActualizados += info.actualizados;
+        if (info.insertados > 0 || info.actualizados > 0) {
+          cambiosArchivos.push({
+            archivo,
+            insertados: info.insertados,
+            actualizados: info.actualizados,
+          });
+        }
         if (info.estado === "FALLIDO" && info.error) {
           errores.push(`${archivo}: ${info.error}`);
         }
@@ -968,6 +1000,17 @@ export class KpisService {
       : adornoActivo
         ? "EN_PROCESO"
         : "PENDIENTE";
+    if (adornoInfo && (adornoInfo.estado === "EXITOSO" || adornoInfo.estado === "FALLIDO")) {
+      totalInsertados += adornoInfo.insertados;
+      totalActualizados += adornoInfo.actualizados;
+      if (adornoInfo.insertados > 0 || adornoInfo.actualizados > 0) {
+        cambiosArchivos.push({
+          archivo: "Df_Ado.txt",
+          insertados: adornoInfo.insertados,
+          actualizados: adornoInfo.actualizados,
+        });
+      }
+    }
     if (adornoInfo?.estado === "FALLIDO" && adornoInfo.error) {
       errores.push(`Df_Ado.txt: ${adornoInfo.error}`);
     }
@@ -990,6 +1033,11 @@ export class KpisService {
       completados,
       total,
       porcentaje,
+      resumen: {
+        totalInsertados,
+        totalActualizados,
+        cambiosArchivos,
+      },
       detalle: {
         legacyCompletados,
         legacyTotal: archivosLegacy.length,
