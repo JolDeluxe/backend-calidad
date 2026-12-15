@@ -8,6 +8,15 @@ import {
   resolverConfiguracionDepartamentosEnSemana,
   resolverMetaGeneralEnSemana,
 } from "../datos-g/services/datos-g-config.utils";
+import {
+  adornoSyncSchedulerService,
+  GLOBAL_ADORNO_LOCK_KEY,
+} from "../inspecciones/services/adorno-sync-scheduler.service";
+import {
+  ARCHIVOS_PRODUCCION_LEGACY,
+  legacyIncrementalSyncService,
+} from "../inspecciones/services/legacy-incremental-sync.service";
+import { legacySyncSchedulerService } from "../inspecciones/services/legacy-sync-scheduler.service";
 
 export interface KpiTopDefectoItem {
   clave: number;
@@ -161,6 +170,7 @@ export class KpisService {
       deptosCatalogoDb,
       defectosCatalogoDb,
       produccionesVentana,
+      calidadCscVentana,
       aniosProdDb,
       metaGeneralPct,
     ] = await Promise.all([
@@ -182,6 +192,16 @@ export class KpisService {
           departamentoId: true,
           produccionPares: true,
           devolucionesPares: true,
+        },
+      }),
+      prisma.calidadCscSemanal.findMany({
+        where: {
+          yearWeek: { in: ventanaTendencia.map((s) => s.yearWeek) },
+        },
+        select: {
+          yearWeek: true,
+          totalRechazos: true,
+          paresSinIncidencia: true,
         },
       }),
       prisma.produccionSemanalDepartamento.findMany({
@@ -361,25 +381,30 @@ export class KpisService {
       }
     }
 
-    // Tendencia general de planta y de CSC/Adorno (Imágenes 4 y 5)
+    const cscPorYearWeek = new Map<number, { totalRechazos: number; paresSinIncidencia: number }>();
+    for (const row of calidadCscVentana) {
+      cscPorYearWeek.set(row.yearWeek, {
+        totalRechazos: row.totalRechazos,
+        paresSinIncidencia: row.paresSinIncidencia,
+      });
+    }
+
+    // Tendencia general de planta y de % de Calidad CSC
     const tendenciaGeneralPlanta: KpiTendenciaPunto[] = [];
     const tendenciaCsc: KpiTendenciaPunto[] = [];
 
     for (const sem of ventanaTendencia) {
       let defPlanta = 0;
       let prodPlanta = 0;
-      let defCsc = 0;
-      let prodCsc = 0;
 
       for (const dId of idsIncluidos) {
         defPlanta += defPorSemDepto.get(`${sem.yearWeek}:${dId}`) || 0;
         prodPlanta += prodPorSemDepto.get(`${sem.yearWeek}:${dId}`)?.prod || 0;
       }
 
-      if (deptoAdorno) {
-        defCsc = defPorSemDepto.get(`${sem.yearWeek}:${deptoAdorno.id}`) || 0;
-        prodCsc = prodPorSemDepto.get(`${sem.yearWeek}:${deptoAdorno.id}`)?.prod || 0;
-      }
+      const csc = cscPorYearWeek.get(sem.yearWeek);
+      const defCsc = csc ? csc.totalRechazos : 0;
+      const prodCsc = csc ? csc.totalRechazos + csc.paresSinIncidencia : 0;
 
       tendenciaGeneralPlanta.push({
         anioIso: sem.anioIso,
@@ -728,6 +753,249 @@ export class KpisService {
       tendenciaCsc,
       top10CorteAdorno,
       fichas,
+    };
+  }
+
+  async obtenerCalidadCsc(params: { anioIso?: number; semanaIso?: number }) {
+    const { objetivo } = resolverSemanaObjetivoJunta(params.anioIso, params.semanaIso);
+    const registro = await prisma.calidadCscSemanal.findUnique({
+      where: { yearWeek: objetivo.yearWeek },
+      select: {
+        anioIso: true,
+        semanaIso: true,
+        yearWeek: true,
+        totalRechazos: true,
+        paresSinIncidencia: true,
+        fechaActualizacion: true,
+      },
+    });
+
+    if (!registro) {
+      return {
+        anioIso: objetivo.anioIso,
+        semanaIso: objetivo.semanaIso,
+        yearWeek: objetivo.yearWeek,
+        totalRechazos: null,
+        paresSinIncidencia: null,
+        totalProducidos: null,
+        porcentajeCalidad: null,
+        fechaActualizacion: null,
+      };
+    }
+
+    const totalProducidos = registro.totalRechazos + registro.paresSinIncidencia;
+    const porcentajeCalidad =
+      totalProducidos > 0
+        ? Number(((registro.totalRechazos / totalProducidos) * 100).toFixed(2))
+        : 0;
+
+    return {
+      anioIso: registro.anioIso,
+      semanaIso: registro.semanaIso,
+      yearWeek: registro.yearWeek,
+      totalRechazos: registro.totalRechazos,
+      paresSinIncidencia: registro.paresSinIncidencia,
+      totalProducidos,
+      porcentajeCalidad,
+      fechaActualizacion: registro.fechaActualizacion.toISOString(),
+    };
+  }
+
+  async guardarCalidadCsc(params: {
+    anioIso: number;
+    semanaIso: number;
+    totalRechazos: number;
+    paresSinIncidencia: number;
+    usuarioId: number;
+  }) {
+    const yearWeek = params.anioIso * 100 + params.semanaIso;
+    const guardado = await prisma.calidadCscSemanal.upsert({
+      where: { yearWeek },
+      create: {
+        anioIso: params.anioIso,
+        semanaIso: params.semanaIso,
+        yearWeek,
+        totalRechazos: params.totalRechazos,
+        paresSinIncidencia: params.paresSinIncidencia,
+        creadoPor: params.usuarioId,
+      },
+      update: {
+        totalRechazos: params.totalRechazos,
+        paresSinIncidencia: params.paresSinIncidencia,
+        actualizadoPor: params.usuarioId,
+      },
+      select: {
+        anioIso: true,
+        semanaIso: true,
+        yearWeek: true,
+        totalRechazos: true,
+        paresSinIncidencia: true,
+        fechaActualizacion: true,
+      },
+    });
+
+    const totalProducidos = guardado.totalRechazos + guardado.paresSinIncidencia;
+    const porcentajeCalidad =
+      totalProducidos > 0
+        ? Number(((guardado.totalRechazos / totalProducidos) * 100).toFixed(2))
+        : 0;
+
+    return {
+      anioIso: guardado.anioIso,
+      semanaIso: guardado.semanaIso,
+      yearWeek: guardado.yearWeek,
+      totalRechazos: guardado.totalRechazos,
+      paresSinIncidencia: guardado.paresSinIncidencia,
+      totalProducidos,
+      porcentajeCalidad,
+      fechaActualizacion: guardado.fechaActualizacion.toISOString(),
+    };
+  }
+
+  private obtenerArchivosLegacyActivos(): string[] {
+    const deptosWeb = legacyIncrementalSyncService.getDepartamentosEnModoWeb();
+    return ARCHIVOS_PRODUCCION_LEGACY.filter(
+      (c) => !deptosWeb.has(c.departamentoCodigo)
+    ).map((c) => c.archivo);
+  }
+
+  async iniciarSincronizacionArchivos() {
+    const startedAt = new Date(Date.now() - 1000);
+    const archivosLegacy = this.obtenerArchivosLegacyActivos();
+
+    if (archivosLegacy.length === 0) {
+      // Si ya no hay departamentos en modo Legacy TXT, omitir Legacy y sincronizar únicamente Adorno
+      void (async () => {
+        try {
+          await adornoSyncSchedulerService.runCycle("WAIT_AFTER_LEGACY");
+        } catch (err) {
+          console.error("Error al sincronizar Adorno:", err);
+        }
+      })();
+
+      return {
+        desde: startedAt.toISOString(),
+        totalFuentes: 1,
+        archivosLegacy: [] as string[],
+        legacyAccepted: false,
+      };
+    }
+
+    const legacyTicket = await legacySyncSchedulerService.startAsyncManualRun();
+
+    // Encadenar Df_Ado.txt inmediatamente al terminar la sincronización Legacy
+    void (async () => {
+      try {
+        if (legacyTicket.accepted && legacyTicket.completionPromise) {
+          await legacyTicket.completionPromise;
+        } else {
+          const deadline = Date.now() + 5 * 60 * 1000;
+          while (Date.now() < deadline) {
+            const legacyActivo = await adornoSyncSchedulerService.isLegacySyncActive();
+            if (!legacyActivo) break;
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+          }
+        }
+        await adornoSyncSchedulerService.runCycle("WAIT_AFTER_LEGACY");
+      } catch (err) {
+        console.error("Error al encadenar sincronización de Adorno:", err);
+      }
+    })();
+
+    return {
+      desde: startedAt.toISOString(),
+      totalFuentes: archivosLegacy.length + 1,
+      archivosLegacy,
+      legacyAccepted: legacyTicket.accepted,
+    };
+  }
+
+  async obtenerEstadoSincronizacionArchivos(desdeIso: string) {
+    const desde = new Date(desdeIso);
+    const archivosLegacy = this.obtenerArchivosLegacyActivos();
+    const ahora = new Date();
+
+    const [legacyRows, legacyActivo, lockAdorno] = await Promise.all([
+      prisma.controlSincronizacionLegacy.findMany({
+        where: { iniciadoEn: { gte: desde } },
+        orderBy: { id: "desc" },
+        select: {
+          archivo: true,
+          estado: true,
+          detalleErrores: true,
+        },
+      }),
+      adornoSyncSchedulerService.isLegacySyncActive(ahora),
+      prisma.bloqueoSincronizacionLegacy.findUnique({
+        where: { archivo: GLOBAL_ADORNO_LOCK_KEY },
+        select: { expiraEn: true },
+      }),
+    ]);
+
+    const adornoActivo = Boolean(lockAdorno?.expiraEn && lockAdorno.expiraEn > ahora);
+
+    const estadoPorArchivo = new Map<string, { estado: string; error: string | null }>();
+    for (const row of legacyRows) {
+      if (!estadoPorArchivo.has(row.archivo)) {
+        const errText =
+          row.detalleErrores === null || row.detalleErrores === undefined
+            ? null
+            : typeof row.detalleErrores === "string"
+              ? row.detalleErrores
+              : JSON.stringify(row.detalleErrores);
+        estadoPorArchivo.set(row.archivo, {
+          estado: row.estado,
+          error: errText,
+        });
+      }
+    }
+
+    const errores: string[] = [];
+    let legacyCompletados = 0;
+    for (const archivo of archivosLegacy) {
+      const info = estadoPorArchivo.get(archivo);
+      if (info && (info.estado === "EXITOSO" || info.estado === "FALLIDO")) {
+        legacyCompletados++;
+        if (info.estado === "FALLIDO" && info.error) {
+          errores.push(`${archivo}: ${info.error}`);
+        }
+      }
+    }
+
+    const adornoInfo = estadoPorArchivo.get("Df_Ado.txt");
+    const estadoAdorno: "PENDIENTE" | "EN_PROCESO" | "EXITOSO" | "FALLIDO" = adornoInfo
+      ? (adornoInfo.estado as "EN_PROCESO" | "EXITOSO" | "FALLIDO")
+      : adornoActivo
+        ? "EN_PROCESO"
+        : "PENDIENTE";
+    if (adornoInfo?.estado === "FALLIDO" && adornoInfo.error) {
+      errores.push(`Df_Ado.txt: ${adornoInfo.error}`);
+    }
+
+    const adornoDone = estadoAdorno === "EXITOSO" || estadoAdorno === "FALLIDO" ? 1 : 0;
+    const completados = legacyCompletados + adornoDone;
+    const total = archivosLegacy.length + 1;
+    const porcentaje =
+      total > 0 ? Math.min(100, Math.round((completados / total) * 100)) : 100;
+
+    const enCurso =
+      legacyActivo ||
+      adornoActivo ||
+      estadoAdorno === "EN_PROCESO" ||
+      completados < total;
+
+    return {
+      enCurso,
+      finalizado: !enCurso && completados >= total,
+      completados,
+      total,
+      porcentaje,
+      detalle: {
+        legacyCompletados,
+        legacyTotal: archivosLegacy.length,
+        adorno: estadoAdorno,
+      },
+      errores,
     };
   }
 }

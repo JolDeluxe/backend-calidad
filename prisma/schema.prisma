@@ -185,6 +185,8 @@ model Usuario {
   produccionesSemanalesModif    ProduccionSemanalDepartamento[]     @relation("ProdSemanalActualizador")
   cfgReporteVigenciasCreadas    ConfiguracionReporteDeptoVigencia[] @relation("CfgReporteCreador")
   cfgReporteVigenciasModif      ConfiguracionReporteDeptoVigencia[] @relation("CfgReporteActualizador")
+  calidadCscCreadas             CalidadCscSemanal[]                 @relation("CalidadCscCreador")
+  calidadCscActualizadas        CalidadCscSemanal[]                 @relation("CalidadCscActualizador")
 
   @@index([rolId])
   @@index([estado])
@@ -963,6 +965,27 @@ model ConfiguracionReporteDeptoVigencia {
   @@index([creadoPor])
   @@index([actualizadoPor])
   @@map("configuracion_reporte_depto_vigencias")
+}
+
+model CalidadCscSemanal {
+  id                 Int      @id @default(autoincrement())
+  anioIso            Int      @map("anio_iso")
+  semanaIso          Int      @map("semana_iso")
+  yearWeek           Int      @unique @map("year_week")
+  totalRechazos      Int      @map("total_rechazos")
+  paresSinIncidencia Int      @map("pares_sin_incidencia")
+  creadoPor          Int      @map("creado_por")
+  fechaCreacion      DateTime @default(now()) @map("fecha_creacion")
+  actualizadoPor     Int?     @map("actualizado_por")
+  fechaActualizacion DateTime @updatedAt @map("fecha_actualizacion")
+
+  creador            Usuario  @relation("CalidadCscCreador", fields: [creadoPor], references: [id], onDelete: Restrict)
+  actualizador       Usuario? @relation("CalidadCscActualizador", fields: [actualizadoPor], references: [id], onDelete: Restrict)
+
+  @@unique([anioIso, semanaIso], name: "unique_csc_anio_semana")
+  @@index([creadoPor])
+  @@index([actualizadoPor])
+  @@map("calidad_csc_semanal")
 }
 
 
