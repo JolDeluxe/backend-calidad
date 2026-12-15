@@ -342,6 +342,10 @@ export function normalizarTextoAdorno(str: string): string {
     .trim();
 }
 
+export function normalizarUsuarioAdorno(raw: string): string {
+  return (raw || '').trim().replace(/\s+/g, ' ').toLocaleUpperCase('es-MX');
+}
+
 export function normalizarDeptoCodigoAdorno(raw: string): string {
   const n = normalizarTextoAdorno(raw);
   if (!n) return '';
@@ -625,7 +629,8 @@ export class AdornoSyncService {
       const defDeptoTexto = (parts[8] || '').trim();
       const defectoTextoRaw = (parts[10] || '').trim();
       const pares = parseInt(parts[11] || '', 10);
-      const usuarioTexto = (parts[13] || '').trim();
+      const usuarioTextoRaw = (parts[13] || '').trim();
+      const usuarioTexto = normalizarUsuarioAdorno(usuarioTextoRaw);
 
       if (!fechaParseada || !modelo || !defectoTextoRaw || !Number.isInteger(pares) || pares <= 0) {
         filasIncompletas++;
@@ -761,7 +766,7 @@ export class AdornoSyncService {
         modelo,
         defDeptoTexto: defDeptoTexto || 'ADORNO',
         defectoNombre: defectoTextoRaw,
-        usuarioTexto,
+        usuarioTexto: usuarioTextoRaw,
       });
       const occIndex = (identityCounters.get(identityKey) ?? 0) + 1;
       identityCounters.set(identityKey, occIndex);
@@ -1146,7 +1151,9 @@ export class AdornoSyncService {
           (existing.pares ?? 0) === row.pares &&
           (row.lineaTxt === null || existing.linea === row.lineaTxt);
 
-        if (existing.hashFila === row.hashFila) {
+        const mismoUsuarioExacto = (existing.usuarioTexto || '').trim() === row.usuarioTexto;
+
+        if (existing.hashFila === row.hashFila && mismoUsuarioExacto) {
           yaExistentesOmitidos++;
         } else if (esLegacyPreexistente && existing.defectoClave !== 9999 && mismoTxtLegacy) {
           // Registros históricos ADO-1..N ya identificados en catálogo no se alteran si el TXT no cambió

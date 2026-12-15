@@ -12,6 +12,7 @@ import {
   decodificarContenidoAdorno,
   parsearTsvAdorno,
   normalizarTextoAdorno,
+  normalizarUsuarioAdorno,
   normalizarDeptoCodigoAdorno,
   parseLineaAdorno,
   construirIndiceDefectosAdorno,
@@ -782,7 +783,7 @@ describe("Exclusividad de línea L1/L2, Captura Online/Offline, Sincronizador AD
     expect(filaA?.lote).toBeNull();
     expect(filaA?.detalle?.lineaResponsableTexto).toBe("L2");
     expect(filaA?.detalle?.inspeccion?.lineaTexto).toBeNull(); // "Test Insp" no es MBC Adorno 1/2/3
-    expect(filaA?.detalle?.inspeccion?.inspectorTexto).toBe("Test Insp");
+    expect(filaA?.detalle?.inspeccion?.inspectorTexto).toBe("TEST INSP");
     expect(filaA?.detalle?.inspeccion?.loteId).toBeNull();
     expect(filaA?.detalle?.inspeccion?.modeloTexto).toBe("TST97A");
     expect(filaA?.detalle?.notas).toBeNull();
@@ -1376,7 +1377,7 @@ describe("Exclusividad de línea L1/L2, Captura Online/Offline, Sincronizador AD
     expect(rowPielA.defectoNombreTxt).toBe('Piel con falla zona "A"');
     expect(rowPielA.modelo).toBe("4Q18RS");
     expect(rowPielA.pares).toBe(9);
-    expect(rowPielA.usuarioTexto).toBe("Fernando Mendoza");
+    expect(rowPielA.usuarioTexto).toBe("FERNANDO MENDOZA");
     expect(rowPielA.fechaIso).toBe("2026-01-27");
 
     // #8 conserva texto original dañado ("Piel daada") sin destruirlo aunque normaliza para coincidir
@@ -1578,11 +1579,11 @@ describe("Exclusividad de línea L1/L2, Captura Online/Offline, Sincronizador AD
       limit: 20,
     });
     expect(regAll2002.items.length).toBe(5);
-    const rMbc1SinLin = regAll2002.items.find((r) => r.usuario === "MBC Adorno 1" && r.paresDefectuosos === 5);
-    const rMbc1L2 = regAll2002.items.find((r) => r.usuario === "MBC Adorno 1" && r.paresDefectuosos === 4);
-    const rMbc2L1 = regAll2002.items.find((r) => r.usuario === "MBC Adorno 2" && r.paresDefectuosos === 6);
-    const rMbc3Ado = regAll2002.items.find((r) => r.usuario === "MBC Adorno 3" && r.paresDefectuosos === 3);
-    const rFer = regAll2002.items.find((r) => r.usuario === "Fernando Mendoza" && r.paresDefectuosos === 7);
+    const rMbc1SinLin = regAll2002.items.find((r) => r.usuario === "MBC ADORNO 1" && r.paresDefectuosos === 5);
+    const rMbc1L2 = regAll2002.items.find((r) => r.usuario === "MBC ADORNO 1" && r.paresDefectuosos === 4);
+    const rMbc2L1 = regAll2002.items.find((r) => r.usuario === "MBC ADORNO 2" && r.paresDefectuosos === 6);
+    const rMbc3Ado = regAll2002.items.find((r) => r.usuario === "MBC ADORNO 3" && r.paresDefectuosos === 3);
+    const rFer = regAll2002.items.find((r) => r.usuario === "FERNANDO MENDOZA" && r.paresDefectuosos === 7);
 
     expect(rMbc1SinLin?.linea).toBe("");
     expect(rMbc1SinLin?.lineaCaptura).toBe("L1");
@@ -1646,9 +1647,9 @@ describe("Exclusividad de línea L1/L2, Captura Online/Offline, Sincronizador AD
     });
     const rEdit1 = regAfterEdit.items.find((r) => r.paresDefectuosos === 5);
     const rHermana2 = regAfterEdit.items.find((r) => r.paresDefectuosos === 4);
-    expect(rEdit1?.usuario).toBe("MBC Adorno 3");
+    expect(rEdit1?.usuario).toBe("MBC ADORNO 3");
     expect(rEdit1?.lineaCaptura).toBe("L3");
-    expect(rHermana2?.usuario).toBe("MBC Adorno 1"); // Cabecera hermana intacta
+    expect(rHermana2?.usuario).toBe("MBC ADORNO 1"); // Cabecera hermana intacta
     expect(rHermana2?.lineaCaptura).toBe("L1");
   });
 
@@ -2017,6 +2018,149 @@ describe("Exclusividad de línea L1/L2, Captura Online/Offline, Sincronizador AD
       const fileLock = await legacySyncLockService.getLockState(ARCHIVO_ADORNO_TXT);
       expect(fileLock?.propietarioUuid ?? null).toBeNull();
     } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("AdornoSyncService: normalización de usuarios a MAYÚSCULAS, Fernando Mendoza, noOriginal intacto, descripcion NULL e idempotencia", async () => {
+    expect(normalizarUsuarioAdorno("  MBC Adorno 1  ")).toBe("MBC ADORNO 1");
+    expect(normalizarUsuarioAdorno("MBC Adorno 2")).toBe("MBC ADORNO 2");
+    expect(normalizarUsuarioAdorno("MBC Adorno 3")).toBe("MBC ADORNO 3");
+    expect(normalizarUsuarioAdorno("  Fernando Mendoza ")).toBe("FERNANDO MENDOZA");
+    expect(normalizarUsuarioAdorno("José   Álvarez Peña")).toBe("JOSÉ ÁLVAREZ PEÑA");
+
+    const defAcabadoSeed = await prisma.defecto.findFirst({
+      where: { eliminadoEn: null, departamento: { codigo: "ACABADO" } },
+      select: { id: true, defecto: true, clave: true, departamentoId: true },
+    });
+    expect(defAcabadoSeed).not.toBeNull();
+    const deptoAdorno = await prisma.departamento.findFirst({ where: { codigo: "ADORNO" } });
+    expect(deptoAdorno).not.toBeNull();
+
+    // Crear temporalmente usuario "Fernando Mendoza" en calidad_mbc_test para verificar asociación por inspectorId
+    const rolAny = await prisma.rol.findFirst({ select: { id: true } });
+    expect(rolAny).not.toBeNull();
+    const ferUser = await prisma.usuario.create({
+      data: {
+        usuario: `fernando.mendoza.${Date.now()}`,
+        nombre: "Fernando Mendoza",
+        passwordHash: "test-hash",
+        rolId: rolAny!.id,
+      },
+    });
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "adorno-usr-"));
+    const txtPath = path.join(tmpDir, "Df_Ado_usr.txt");
+
+    try {
+      // Construir TXT con usuarios mixtos y con columna Descripcion no vacía (debe quedar NULL)
+      fs.writeFileSync(
+        txtPath,
+        [
+          "No\tDepartamento\tFecha\tLista\tLote\tLinea\tModelo\tDescripcion\tDefDepto\tId\tDefecto\tPrs\tHorma\tUsuario",
+          `\tADORNO\t 08 / 12 / 2026 \t\t\tL1\tMODUSR01\tBOTA DESC NO USADA\tACABADO\t\t${defAcabadoSeed!.defecto}\t2\t\tMBC Adorno 1`,
+          `\tADORNO\t 08 / 12 / 2026 \t\t\tL2\tMODUSR01\tBOTA DESC NO USADA\tACABADO\t\t${defAcabadoSeed!.defecto}\t1\t\tMBC Adorno 2`,
+          `\tADORNO\t 08 / 12 / 2026 \t\t\tL1\tMODUSR01\tBOTA DESC NO USADA\tACABADO\t\t${defAcabadoSeed!.defecto}\t1\t\tMBC Adorno 3`,
+          `\tADORNO\t 08 / 12 / 2026 \t\t\t\tMODUSR01\tBOTA DESC NO USADA\tACABADO\t\t${defAcabadoSeed!.defecto}\t3\t\tFernando Mendoza`,
+        ].join("\r\n"),
+        "utf8"
+      );
+
+      // Primera sincronización para obtener las filas y simular estado previo en minúsculas en BD
+      const syncInit = await adornoSyncService.sync({ filePath: txtPath, dryRun: false });
+      if (syncInit.sincronizacionId) tempSyncIds.push(syncInit.sincronizacionId);
+      expect(syncInit.estado).toBe("EXITOSO");
+      expect(syncInit.nuevosPorInsertar).toBe(4);
+
+      const origensAfter1 = await prisma.inspeccionHistoricaOrigen.findMany({
+        where: { archivoOrigen: ARCHIVO_ADORNO_TXT, modelo: "MODUSR01" },
+        include: { detalle: { include: { inspeccion: true } } },
+        orderBy: { id: "asc" },
+      });
+      expect(origensAfter1.length).toBe(4);
+
+      // Verificar normalización a MAYÚSCULAS, descripcion NULL, líneas y asociación Fernando Mendoza
+      for (const o of origensAfter1) {
+        expect(o.descripcion).toBeNull();
+        expect(o.usuarioTexto).toBe(o.usuarioTexto!.toUpperCase());
+        expect(o.detalle?.inspeccion.inspectorTexto).toBe(o.usuarioTexto);
+      }
+      const oFer = origensAfter1.find((o) => o.usuarioTexto === "FERNANDO MENDOZA")!;
+      expect(oFer).toBeDefined();
+      expect(oFer.detalle?.inspeccion.inspectorId).toBe(ferUser.id);
+      expect(oFer.detalle?.inspeccion.lineaTexto).toBeNull(); // Sin línea asignada
+
+      const oMbc1 = origensAfter1.find((o) => o.usuarioTexto === "MBC ADORNO 1")!;
+      const oMbc2 = origensAfter1.find((o) => o.usuarioTexto === "MBC ADORNO 2")!;
+      const oMbc3 = origensAfter1.find((o) => o.usuarioTexto === "MBC ADORNO 3")!;
+      expect(oMbc1.detalle?.inspeccion.lineaTexto).toBe("L1");
+      expect(oMbc2.detalle?.inspeccion.lineaTexto).toBe("L2");
+      expect(oMbc3.detalle?.inspeccion.lineaTexto).toBe("L3");
+
+      // Guardar noOriginal originales para comprobar que NO cambian al actualizar en sitio desde minúsculas
+      const noOriginalsAntes = new Map(origensAfter1.map((o) => [o.id, o.noOriginal]));
+
+      // Simular registros históricos ya importados previamente con usuarioTexto en minúsculas SIN cambiar hashFila
+      await prisma.inspeccionHistoricaOrigen.update({
+        where: { id: oMbc1.id },
+        data: { usuarioTexto: "MBC Adorno 1" },
+      });
+      await prisma.inspeccionHistoricaOrigen.update({
+        where: { id: oFer.id },
+        data: { usuarioTexto: "Fernando Mendoza" },
+      });
+
+      // Primera sincronización tras simular registros existentes: debe actualizar en sitio sin duplicar
+      const syncEnrich = await adornoSyncService.sync({ filePath: txtPath, dryRun: false });
+      if (syncEnrich.sincronizacionId) tempSyncIds.push(syncEnrich.sincronizacionId);
+      expect(syncEnrich.estado).toBe("EXITOSO");
+      expect(syncEnrich.nuevosPorInsertar).toBe(0);
+      expect(syncEnrich.actualizadosPorCambio).toBe(2);
+      expect(syncEnrich.yaExistentesOmitidos).toBe(2);
+
+      const origensAfterEnrich = await prisma.inspeccionHistoricaOrigen.findMany({
+        where: { archivoOrigen: ARCHIVO_ADORNO_TXT, modelo: "MODUSR01" },
+      });
+      expect(origensAfterEnrich.length).toBe(4); // Cero duplicados
+      for (const o of origensAfterEnrich) {
+        expect(o.noOriginal).toBe(noOriginalsAntes.get(o.id)!); // Cero cambios en noOriginal
+        expect(o.descripcion).toBeNull();
+      }
+
+      // Verificar auditoría en historico_modificaciones_legacy
+      const mods = await prisma.historicoModificacionLegacy.findMany({
+        where: { sincronizacionId: syncEnrich.sincronizacionId! },
+      });
+      expect(mods.length).toBe(2);
+      const modFer = mods.find((m) => m.historicoOrigenId === oFer.id)!;
+      expect((modFer.valoresAnteriores as any).usuarioTexto).toBe("Fernando Mendoza");
+      expect((modFer.valoresNuevos as any).usuarioTexto).toBe("FERNANDO MENDOZA");
+
+      // Segunda sincronización consecutiva: cero inserciones y cero actualizaciones
+      const syncIdem2 = await adornoSyncService.sync({ filePath: txtPath, dryRun: false });
+      if (syncIdem2.sincronizacionId) tempSyncIds.push(syncIdem2.sincronizacionId);
+      expect(syncIdem2.estado).toBe("EXITOSO");
+      expect(syncIdem2.nuevosPorInsertar).toBe(0);
+      expect(syncIdem2.actualizadosPorCambio).toBe(0);
+      expect(syncIdem2.yaExistentesOmitidos).toBe(4);
+    } finally {
+      // Limpiar usuario y cabeceras/detalles/origen creados para MODUSR01
+      const origsToClean = await prisma.inspeccionHistoricaOrigen.findMany({
+        where: { archivoOrigen: ARCHIVO_ADORNO_TXT, modelo: "MODUSR01" },
+        select: { id: true, detalle: { select: { id: true, inspeccionId: true } } },
+      });
+      const cabIds = Array.from(
+        new Set(origsToClean.map((o) => o.detalle?.inspeccionId).filter((v): v is number => Boolean(v)))
+      );
+      const detIds = origsToClean.map((o) => o.detalle?.id).filter((v): v is number => Boolean(v));
+      const origIds = origsToClean.map((o) => o.id);
+      if (detIds.length > 0) await prisma.inspeccionDetalle.deleteMany({ where: { id: { in: detIds } } });
+      if (origIds.length > 0) {
+        await prisma.historicoModificacionLegacy.deleteMany({ where: { historicoOrigenId: { in: origIds } } });
+        await prisma.inspeccionHistoricaOrigen.deleteMany({ where: { id: { in: origIds } } });
+      }
+      if (cabIds.length > 0) await prisma.inspeccionCabecera.deleteMany({ where: { id: { in: cabIds } } });
+      await prisma.usuario.delete({ where: { id: ferUser.id } }).catch(() => {});
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
