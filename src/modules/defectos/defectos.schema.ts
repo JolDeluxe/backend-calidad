@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { MAX_FILAS_LOTE } from "./codificacion-claves";
 
+/** Línea exclusiva de ACABADO ('L1' | 'L2'). null/omitido = el defecto aplica a todas las líneas. */
+export const lineaExclusivaSchema = z.enum(["L1", "L2"]).nullable().optional();
+
 export const defectoIdParamSchema = z.object({
   id: z.string().regex(/^\d+$/, "El ID debe ser un número entero positivo"),
 });
@@ -22,6 +25,7 @@ export const getDefectosQuerySchema = z.object({
     }),
   categoriaDepartamentoId: z.string().regex(/^\d+$/).transform(Number).optional(),
   lineaId: z.string().regex(/^\d+$/).transform(Number).optional(),
+  lineaExclusiva: z.enum(["L1", "L2", "COMPARTIDO"]).optional(),
   lineasIds: z
     .union([z.string(), z.array(z.string())])
     .optional()
@@ -57,6 +61,7 @@ export const validarDefectoCapturaQuerySchema = z.object({
       const arr = Array.isArray(val) ? val : val.split(",");
       return arr.map((v) => Number(v.trim())).filter((n) => !isNaN(n) && n > 0);
     }),
+  lineaTexto: z.string().trim().optional(),
 });
 
 export const createDefectoSchema = z.object({
@@ -71,6 +76,7 @@ export const createDefectoSchema = z.object({
   }),
   departamentoId: z.number().int().positive("El departamento propietario es obligatorio"),
   lineaId: z.number().int().positive().optional(),
+  lineaExclusiva: lineaExclusivaSchema,
   departamentosIds: z.array(z.number().int().positive()).optional(),
   etapasPermitidasIds: z.array(z.number().int().positive()).optional(),
 });
@@ -82,6 +88,7 @@ export const getGruposCodificacionQuerySchema = z.object({
 const loteBaseShape = {
   lineaId: z.number().int().positive("La línea de referencia es obligatoria"),
   departamentoId: z.number().int().positive("El departamento propietario es obligatorio"),
+  lineaExclusiva: lineaExclusivaSchema,
   departamentosIds: z.array(z.number().int().positive()).optional(),
   etapasPermitidasIds: z.array(z.number().int().positive()).optional(),
 };
@@ -92,6 +99,7 @@ const filaLoteSchema = z.object({
   clave: z.number().int().positive("La clave debe ser un número entero positivo").optional(),
   descripcion: z.string(),
   clasificacion: z.string(),
+  lineaExclusiva: lineaExclusivaSchema,
 });
 
 export const previewLoteDefectosSchema = z.object({
@@ -116,6 +124,7 @@ export const updateDefectoSchema = z.object({
     .optional(),
   clasificacion: z.enum(["CRITICO", "MAYOR", "MENOR"]).optional(),
   departamentoId: z.number().int().positive().optional(),
+  lineaExclusiva: lineaExclusivaSchema,
 });
 
 export const syncDefectoEtapasSchema = z.object({

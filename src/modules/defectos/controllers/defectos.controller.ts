@@ -19,6 +19,7 @@ export class DefectosController {
         etapaId,
         etapasIds,
         lineaId,
+        lineaExclusiva,
         lineasIds,
         activo,
         incluirEliminados,
@@ -50,6 +51,7 @@ export class DefectosController {
         etapaId: etapaId ? Number(etapaId) : undefined,
         etapasIds: etapasEfectivas,
         lineaId: lineaId ? Number(lineaId) : undefined,
+        lineaExclusiva,
         lineasIds: Array.isArray(lineasIds) && lineasIds.length > 0 ? lineasIds : undefined,
         activo,
         incluirEliminados,
@@ -66,10 +68,11 @@ export class DefectosController {
 
   async validarDefectoCaptura(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const { clave, etapaId, etapasIds } = req.query as unknown as {
+      const { clave, etapaId, etapasIds, lineaTexto } = req.query as unknown as {
         clave: number;
         etapaId?: number;
         etapasIds?: number[];
+        lineaTexto?: string;
       };
 
       let targetEtapas: number | number[] = etapaId || 0;
@@ -85,7 +88,7 @@ export class DefectosController {
         targetEtapas = req.terminal.departamentoId;
       }
 
-      const resultado = await defectosService.validarDefectoParaCaptura(clave, targetEtapas);
+      const resultado = await defectosService.validarDefectoParaCaptura(clave, targetEtapas, lineaTexto);
       sendSuccess(res, resultado, resultado.mensaje);
     } catch (error) {
       next(error);

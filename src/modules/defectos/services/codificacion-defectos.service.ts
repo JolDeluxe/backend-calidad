@@ -18,7 +18,13 @@ type ClasificacionDefecto = "CRITICO" | "MAYOR" | "MENOR";
 export interface LoteDefectosInput {
   lineaId: number;
   departamentoId: number;
-  filas: Array<{ clave?: number; descripcion: string; clasificacion: string }>;
+  lineaExclusiva?: "L1" | "L2" | null;
+  filas: Array<{
+    clave?: number;
+    descripcion: string;
+    clasificacion: string;
+    lineaExclusiva?: "L1" | "L2" | null;
+  }>;
   departamentosIds?: number[];
   etapasPermitidasIds?: number[];
 }
@@ -389,6 +395,7 @@ export class CodificacionDefectosService {
                 defecto: fila.descripcion.trim(),
                 clasificacion: fila.clasificacion as ClasificacionDefecto,
                 departamentoId: input.departamentoId,
+                lineaExclusiva: fila.lineaExclusiva ?? input.lineaExclusiva ?? null,
                 activo: true,
                 creadoPor: usuarioId,
               },

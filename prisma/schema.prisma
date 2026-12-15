@@ -482,6 +482,7 @@ model Defecto {
   defecto            String               @db.VarChar(255)
   clasificacion      ClasificacionDefecto
   departamentoId     Int                  @map("departamento_id") // Departamento propietario del defecto
+  lineaExclusiva     String?              @map("linea_exclusiva") @db.VarChar(10) // 'L1' | 'L2' | null (null = aplica a todas las líneas)
   activo             Boolean              @default(true)
   creadoPor          Int                  @map("creado_por")
   creadoEn           DateTime             @default(now()) @map("creado_en")
@@ -503,6 +504,7 @@ model Defecto {
   @@index([departamentoId])
   @@index([activo])
   @@index([clasificacion])
+  @@index([lineaExclusiva])
   @@index([eliminadoEn])
   @@map("defectos")
 }

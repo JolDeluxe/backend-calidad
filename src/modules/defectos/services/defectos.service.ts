@@ -15,6 +15,7 @@ export interface GetDefectosFiltros {
   etapasIds?: number[];
   categoriaDepartamentoId?: number;
   lineaId?: number;
+  lineaExclusiva?: "L1" | "L2" | "COMPARTIDO";
   lineasIds?: number[];
   activo?: boolean;
   incluirEliminados?: boolean;
@@ -54,6 +55,12 @@ export class DefectosService {
 
     if (filtros.clasificacion) {
       where.clasificacion = filtros.clasificacion;
+    }
+
+    if (filtros.lineaExclusiva === "COMPARTIDO") {
+      where.lineaExclusiva = null;
+    } else if (filtros.lineaExclusiva === "L1" || filtros.lineaExclusiva === "L2") {
+      where.lineaExclusiva = filtros.lineaExclusiva;
     }
 
     if (filtros.activo !== undefined) {
@@ -252,7 +259,7 @@ export class DefectosService {
    * 3. 'NO_PERMITIDO': Existe y está activo, pero no está autorizado para inspección en la etapa solicitada.
    * 4. 'VALIDO': Existe, está activo y está autorizado en la etapa.
    */
-  async validarDefectoParaCaptura(clave: number, etapaIdOrIds: number | number[]) {
+  async validarDefectoParaCaptura(clave: number, etapaIdOrIds: number | number[], lineaTexto?: string) {
     const etapasIds = Array.from(
       new Set(
         (Array.isArray(etapaIdOrIds) ? etapaIdOrIds : [etapaIdOrIds])
@@ -332,6 +339,19 @@ export class DefectosService {
       };
     }
 
+    const lineaNorm = lineaTexto ? lineaTexto.trim().toUpperCase() : "";
+    if (
+      (lineaNorm === "L1" || lineaNorm === "L2") &&
+      defecto.lineaExclusiva &&
+      defecto.lineaExclusiva !== lineaNorm
+    ) {
+      return {
+        estado: "NO_PERMITIDO_LINEA" as const,
+        mensaje: `Defecto exclusivo de ${defecto.lineaExclusiva} (no aplica en ${lineaNorm})`,
+        defecto: null,
+      };
+    }
+
     return {
       estado: "VALIDO" as const,
       mensaje: "Defecto válido",
@@ -341,6 +361,7 @@ export class DefectosService {
         defecto: defecto.defecto,
         clasificacion: defecto.clasificacion,
         departamentoId: defecto.departamentoId,
+        lineaExclusiva: defecto.lineaExclusiva,
         activo: defecto.activo,
         creadoPor: defecto.creadoPor,
         creadoEn: defecto.creadoEn.toISOString(),
@@ -358,6 +379,7 @@ export class DefectosService {
       clasificacion: "CRITICO" | "MAYOR" | "MENOR";
       departamentoId: number;
       lineaId?: number;
+      lineaExclusiva?: "L1" | "L2" | null;
       departamentosIds?: number[];
       etapasPermitidasIds?: number[];
     },
@@ -417,6 +439,7 @@ export class DefectosService {
           defecto: data.defecto.trim(),
           clasificacion: data.clasificacion,
           departamentoId: deptoPropietarioId,
+          lineaExclusiva: data.lineaExclusiva ?? null,
           activo: true,
           creadoPor: usuarioId,
         },
@@ -492,7 +515,12 @@ export class DefectosService {
 
   async updateDefecto(
     id: number,
-    data: { defecto?: string; clasificacion?: "CRITICO" | "MAYOR" | "MENOR"; departamentoId?: number },
+    data: {
+      defecto?: string;
+      clasificacion?: "CRITICO" | "MAYOR" | "MENOR";
+      departamentoId?: number;
+      lineaExclusiva?: "L1" | "L2" | null;
+    },
     usuarioId: number
   ) {
     const actual = await this.getDefectoById(id);
@@ -510,6 +538,7 @@ export class DefectosService {
           defecto: data.defecto ? data.defecto.trim() : undefined,
           clasificacion: data.clasificacion,
           departamentoId: data.departamentoId,
+          lineaExclusiva: data.lineaExclusiva,
           actualizadoPor: usuarioId,
         },
       });

@@ -986,14 +986,16 @@ export class InspeccionesService {
       departamentosActivos: departamentosActivosTerminal,
     });
 
+    let lineaCodigoDb: string | null = null;
     if (lineaId) {
       const linea = await prisma.linea.findUnique({
         where: { id: lineaId },
-        select: { id: true, estado: true },
+        select: { id: true, codigo: true, estado: true },
       });
       if (!linea || linea.estado !== "ACTIVO") {
         throw new BadRequestError("La línea de producción especificada no es válida o está inactiva.");
       }
+      lineaCodigoDb = linea.codigo;
 
       // Validar que al menos uno de los departamentos activos de la terminal pertenezca a la línea especificada
       const deptoEnLinea = await prisma.departamentoLinea.findFirst({
@@ -1024,6 +1026,7 @@ export class InspeccionesService {
         defecto: true,
         clasificacion: true,
         departamentoId: true,
+        lineaExclusiva: true,
         departamento: {
           select: { id: true, codigo: true, nombre: true },
         },
@@ -1068,6 +1071,26 @@ export class InspeccionesService {
         throw new BadRequestError(
           `El defecto ${def.clave} ('${def.defecto}') no está permitido para inspección en la etapa de ${lugarDeteccionTerminal || deptoAuditoria?.nombre || "este departamento"}.`
         );
+      }
+    }
+
+    // Validar compatibilidad de línea (exclusividad L1/L2) cuando la inspección opera con línea L1/L2 identificada
+    const rawLineaOperativa =
+      (deptoAuditoria?.numeroLineas ?? 1) > 1
+        ? (lineaTexto || lineaCodigoDb || (lineaId ? "" : "L1"))
+        : (lineaCodigoDb || "");
+    const lineaOperativaNorm = rawLineaOperativa.trim().toUpperCase();
+    const lineaEfectivaExclusividad =
+      lineaOperativaNorm === "L1" || lineaOperativaNorm === "L2" ? lineaOperativaNorm : null;
+
+    if (lineaEfectivaExclusividad) {
+      for (const defId of defectosIds) {
+        const def = defectosMap.get(defId)!;
+        if (def.lineaExclusiva && def.lineaExclusiva !== lineaEfectivaExclusividad) {
+          throw new BadRequestError(
+            `El defecto ${def.clave} ('${def.defecto}') es exclusivo de ${def.lineaExclusiva} y no pertenece a ${lineaEfectivaExclusividad}.`
+          );
+        }
       }
     }
 
