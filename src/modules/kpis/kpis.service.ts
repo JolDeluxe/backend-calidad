@@ -183,36 +183,71 @@ export class KpisService {
       d.codigo.toUpperCase().includes("ACABADO")
     );
     const acabadoId = deptoAcabado?.id ?? -1;
+    const deptoAdorno = deptosCatalogoDb.find((d) =>
+      d.codigo.toUpperCase().includes("ADORNO")
+    );
+    const adornoId = deptoAdorno?.id ?? -1;
 
     const [semanaAggRows, tendenciaDiaRows, anualAggRows, anualAcabadoRows] = await Promise.all([
       prisma.$queryRaw<SemanaAggRow[]>`
         SELECT
-          d.def_depto_id AS defDeptoId,
-          c.departamento_auditoria_id AS audDeptoId,
-          d.defecto_id AS defectoId,
-          c.linea_texto AS lineaTexto,
-          CAST(SUM(d.pares_defectuosos) AS UNSIGNED) AS totalPares
-        FROM inspecciones_detalle d
-        INNER JOIN inspecciones_cabecera c ON c.id = d.inspeccion_id
-        WHERE d.eliminado_en IS NULL
-          AND c.eliminado_en IS NULL
-          AND c.fecha_inspeccion >= ${objetivo.inicioUtc}
-          AND c.fecha_inspeccion < ${finObjetivo}
-        GROUP BY d.def_depto_id, c.departamento_auditoria_id, d.defecto_id, c.linea_texto
+          t.defDeptoId,
+          t.audDeptoId,
+          t.defectoId,
+          t.lineaTexto,
+          CAST(SUM(t.paresDefectuosos) AS UNSIGNED) AS totalPares
+        FROM (
+          SELECT
+            d.def_depto_id AS defDeptoId,
+            c.departamento_auditoria_id AS audDeptoId,
+            d.defecto_id AS defectoId,
+            CASE
+              WHEN c.procedencia = 'LEGACY'
+                AND c.departamento_auditoria_id = ${adornoId}
+                AND d.def_depto_id = ${acabadoId}
+                AND oho.archivo_origen = 'Df_Ado.txt'
+                THEN d.linea_responsable_texto
+              ELSE c.linea_texto
+            END AS lineaTexto,
+            d.pares_defectuosos AS paresDefectuosos
+          FROM inspecciones_detalle d
+          INNER JOIN inspecciones_cabecera c ON c.id = d.inspeccion_id
+          LEFT JOIN inspecciones_historicas_origen oho ON oho.id = d.historico_origen_id
+          WHERE d.eliminado_en IS NULL
+            AND c.eliminado_en IS NULL
+            AND c.fecha_inspeccion >= ${objetivo.inicioUtc}
+            AND c.fecha_inspeccion < ${finObjetivo}
+        ) t
+        GROUP BY t.defDeptoId, t.audDeptoId, t.defectoId, t.lineaTexto
       `,
       prisma.$queryRaw<TendenciaDiaRow[]>`
         SELECT
-          d.def_depto_id AS defDeptoId,
-          c.linea_texto AS lineaTexto,
-          DATE_FORMAT(DATE_SUB(c.fecha_inspeccion, INTERVAL 6 HOUR), '%Y-%m-%d') AS diaMex,
-          CAST(SUM(d.pares_defectuosos) AS UNSIGNED) AS totalPares
-        FROM inspecciones_detalle d
-        INNER JOIN inspecciones_cabecera c ON c.id = d.inspeccion_id
-        WHERE d.eliminado_en IS NULL
-          AND c.eliminado_en IS NULL
-          AND c.fecha_inspeccion >= ${inicioVentana}
-          AND c.fecha_inspeccion < ${finObjetivo}
-        GROUP BY d.def_depto_id, c.linea_texto, diaMex
+          t.defDeptoId,
+          t.lineaTexto,
+          t.diaMex,
+          CAST(SUM(t.paresDefectuosos) AS UNSIGNED) AS totalPares
+        FROM (
+          SELECT
+            d.def_depto_id AS defDeptoId,
+            CASE
+              WHEN c.procedencia = 'LEGACY'
+                AND c.departamento_auditoria_id = ${adornoId}
+                AND d.def_depto_id = ${acabadoId}
+                AND oho.archivo_origen = 'Df_Ado.txt'
+                THEN d.linea_responsable_texto
+              ELSE c.linea_texto
+            END AS lineaTexto,
+            DATE_FORMAT(DATE_SUB(c.fecha_inspeccion, INTERVAL 6 HOUR), '%Y-%m-%d') AS diaMex,
+            d.pares_defectuosos AS paresDefectuosos
+          FROM inspecciones_detalle d
+          INNER JOIN inspecciones_cabecera c ON c.id = d.inspeccion_id
+          LEFT JOIN inspecciones_historicas_origen oho ON oho.id = d.historico_origen_id
+          WHERE d.eliminado_en IS NULL
+            AND c.eliminado_en IS NULL
+            AND c.fecha_inspeccion >= ${inicioVentana}
+            AND c.fecha_inspeccion < ${finObjetivo}
+        ) t
+        GROUP BY t.defDeptoId, t.lineaTexto, t.diaMex
       `,
       prisma.$queryRaw<AnualAggRow[]>`
         SELECT
@@ -230,18 +265,33 @@ export class KpisService {
       `,
       prisma.$queryRaw<AnualAggRow[]>`
         SELECT
-          d.def_depto_id AS defDeptoId,
-          d.defecto_id AS defectoId,
-          c.linea_texto AS lineaTexto,
-          CAST(SUM(d.pares_defectuosos) AS UNSIGNED) AS totalPares
-        FROM inspecciones_detalle d
-        INNER JOIN inspecciones_cabecera c ON c.id = d.inspeccion_id
-        WHERE d.eliminado_en IS NULL
-          AND c.eliminado_en IS NULL
-          AND d.def_depto_id = ${acabadoId}
-          AND c.fecha_inspeccion >= ${inicioAnio}
-          AND c.fecha_inspeccion < ${finObjetivo}
-        GROUP BY d.def_depto_id, d.defecto_id, c.linea_texto
+          t.defDeptoId,
+          t.defectoId,
+          t.lineaTexto,
+          CAST(SUM(t.paresDefectuosos) AS UNSIGNED) AS totalPares
+        FROM (
+          SELECT
+            d.def_depto_id AS defDeptoId,
+            d.defecto_id AS defectoId,
+            CASE
+              WHEN c.procedencia = 'LEGACY'
+                AND c.departamento_auditoria_id = ${adornoId}
+                AND d.def_depto_id = ${acabadoId}
+                AND oho.archivo_origen = 'Df_Ado.txt'
+                THEN d.linea_responsable_texto
+              ELSE c.linea_texto
+            END AS lineaTexto,
+            d.pares_defectuosos AS paresDefectuosos
+          FROM inspecciones_detalle d
+          INNER JOIN inspecciones_cabecera c ON c.id = d.inspeccion_id
+          LEFT JOIN inspecciones_historicas_origen oho ON oho.id = d.historico_origen_id
+          WHERE d.eliminado_en IS NULL
+            AND c.eliminado_en IS NULL
+            AND d.def_depto_id = ${acabadoId}
+            AND c.fecha_inspeccion >= ${inicioAnio}
+            AND c.fecha_inspeccion < ${finObjetivo}
+        ) t
+        GROUP BY t.defDeptoId, t.defectoId, t.lineaTexto
       `,
     ]);
 
@@ -270,9 +320,7 @@ export class KpisService {
       });
     }
 
-    const deptoAdorno = deptosCatalogoDb.find((d) =>
-      d.codigo.toUpperCase().includes("ADORNO")
-    );
+    // `deptoAdorno` ya resuelto arriba para la regla de línea responsable ACABADO vs captura ADORNO
 
     // Pre-indexar día -> yearWeek dentro de las 10 semanas
     const findYearWeek = (dia: string): number | null => {

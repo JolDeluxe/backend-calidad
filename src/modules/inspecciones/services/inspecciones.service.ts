@@ -543,13 +543,13 @@ export class InspeccionesService {
         modulo: "INSPECCIONES",
         entidad: "InspeccionDetalle",
         entidadId: detalleId.toString(),
-        descripcion: `Eliminación de defecto #${defecto.clave} en lote ${inspeccion.lote.lote} por usuario ID ${params.usuarioId}`,
+        descripcion: `Eliminación de defecto #${defecto.clave} en lote ${inspeccion.lote?.lote ?? inspeccion.modeloTexto ?? "Sin lote"} por usuario ID ${params.usuarioId}`,
         motivo: params.motivo || "Eliminación de defecto en estación",
         valoresAnteriores: {
           ...detalleLimpio,
           defectoClave: defecto.clave,
           defectoNombre: defecto.defecto,
-          lote: inspeccion.lote.lote,
+          lote: inspeccion.lote?.lote ?? "",
         } as any,
         valoresPosteriores: cancelado as any,
         contexto: {
@@ -616,7 +616,7 @@ export class InspeccionesService {
         modulo: "INSPECCIONES",
         entidad: "InspeccionDetalle",
         entidadId: detalleId.toString(),
-        descripcion: `Recuperación de defecto #${detalle.defecto.clave} en lote ${detalle.inspeccion.lote.lote} por usuario ID ${params.usuarioId}`,
+        descripcion: `Recuperación de defecto #${detalle.defecto.clave} en lote ${detalle.inspeccion.lote?.lote ?? detalle.inspeccion.modeloTexto ?? "Sin lote"} por usuario ID ${params.usuarioId}`,
         motivo: params.motivo || "Recuperación de defecto en estación",
         valoresAnteriores: {
           eliminadoEn: detalle.eliminadoEn,
@@ -800,7 +800,7 @@ export class InspeccionesService {
    */
   private esPayloadEquivalente(
     previa: {
-      lote: { lote: string };
+      lote: { lote: string } | null;
       lineaId: number | null;
       detalles: Array<{ defecto: { id: number }; paresDefectuosos: number }>;
     },
@@ -810,7 +810,7 @@ export class InspeccionesService {
       detalles: ItemDefectoInput[];
     },
   ): boolean {
-    if (previa.lote.lote.trim().toUpperCase() !== entrante.lote.trim().toUpperCase()) {
+    if ((previa.lote?.lote ?? "").trim().toUpperCase() !== entrante.lote.trim().toUpperCase()) {
       return false;
     }
     const prevLineaId = previa.lineaId ?? null;
@@ -1929,7 +1929,35 @@ export class InspeccionesService {
     }
 
     if (params.lineaTexto) {
-      (where.inspeccion as any).lineaTexto = params.lineaTexto;
+      if (params.departamentoAuditoriaId) {
+        (where.inspeccion as any).lineaTexto = params.lineaTexto;
+      } else {
+        andConditions.push({
+          OR: [
+            // Df_Ado.txt ADORNO -> ACABADO filtra por línea responsable (ACABADO)
+            {
+              lineaResponsableTexto: params.lineaTexto,
+              inspeccion: {
+                procedencia: "LEGACY",
+                departamentoAuditoria: { codigo: "ADORNO" },
+              },
+              departamentoResponsable: { codigo: "ACABADO" },
+              historicoOrigen: { archivoOrigen: "Df_Ado.txt" },
+            },
+            // Resto de registros (ACABADO -> ACABADO, ADORNO -> ADORNO, WEB, Offline, Access 2024) filtran por c.lineaTexto
+            {
+              inspeccion: { lineaTexto: params.lineaTexto },
+              NOT: {
+                AND: [
+                  { inspeccion: { procedencia: "LEGACY", departamentoAuditoria: { codigo: "ADORNO" } } },
+                  { departamentoResponsable: { codigo: "ACABADO" } },
+                  { historicoOrigen: { archivoOrigen: "Df_Ado.txt" } },
+                ],
+              },
+            },
+          ],
+        });
+      }
     }
 
     if (params.inspectorId) {
@@ -1978,6 +2006,16 @@ export class InspeccionesService {
                 { cliente: { contains: q } },
               ],
             },
+          },
+        },
+        {
+          inspeccion: {
+            modeloTexto: { contains: q },
+          },
+        },
+        {
+          inspeccion: {
+            inspectorTexto: { contains: q },
           },
         },
         {
@@ -2045,6 +2083,9 @@ export class InspeccionesService {
     },
     departamentoResponsable: {
       select: { id: true, codigo: true, nombre: true, numeroLineas: true },
+    },
+    historicoOrigen: {
+      select: { archivoOrigen: true },
     },
   } as const;
 
@@ -2122,9 +2163,23 @@ export class InspeccionesService {
       const auditNumeroLineas = (d.inspeccion.departamentoAuditoria as any)?.numeroLineas ?? 1;
       const respNumeroLineas = (d.departamentoResponsable as any)?.numeroLineas ?? 1;
       const tieneMasDeUnaLinea = auditNumeroLineas > 1 || respNumeroLineas > 1;
-      const lineaValor = tieneMasDeUnaLinea
-        ? (d.inspeccion.lineaTexto || d.inspeccion.linea?.nombre || "L1")
-        : "";
+      const esDfAdoAdorno =
+        d.inspeccion.procedencia === "LEGACY" &&
+        d.inspeccion.departamentoAuditoria?.codigo?.toUpperCase() === "ADORNO" &&
+        d.historicoOrigen?.archivoOrigen === "Df_Ado.txt";
+      const respEsAcabado =
+        d.departamentoResponsable?.codigo?.toUpperCase() === "ACABADO";
+
+      let lineaValor: string;
+      if (esDfAdoAdorno && respEsAcabado) {
+        lineaValor = d.lineaResponsableTexto ?? "";
+      } else if (esDfAdoAdorno) {
+        lineaValor = d.inspeccion.lineaTexto ?? "";
+      } else {
+        lineaValor = tieneMasDeUnaLinea
+          ? (d.inspeccion.lineaTexto || d.inspeccion.linea?.nombre || "L1")
+          : "";
+      }
 
       return {
         id: d.id,
@@ -2133,14 +2188,16 @@ export class InspeccionesService {
         departamentoAuditoria: deptoAuditoriaNombre,
         departamentoAuditoriaCodigo: d.inspeccion.departamentoAuditoria.codigo,
         fecha: d.inspeccion.fechaInspeccion,
-        lista: d.inspeccion.lote.lista,
-        lote: d.inspeccion.lote.lote,
+        lista: d.inspeccion.lote?.lista ?? "",
+        lote: d.inspeccion.lote?.lote ?? "",
         linea: lineaValor,
-        modelo: d.inspeccion.lote.modelo,
-        descripcion: d.inspeccion.lote.descripcion,
-        horma: d.inspeccion.horma || d.inspeccion.lote.horma || "N/A",
-        cliente: d.inspeccion.lote.cliente,
-        cantidadLote: Number(d.inspeccion.lote.cantidad),
+        lineaCaptura: d.inspeccion.lineaTexto ?? null,
+        lineaResponsable: d.lineaResponsableTexto ?? null,
+        modelo: d.inspeccion.lote?.modelo ?? d.inspeccion.modeloTexto ?? "",
+        descripcion: d.inspeccion.lote?.descripcion ?? null,
+        horma: d.inspeccion.horma || d.inspeccion.lote?.horma || "",
+        cliente: d.inspeccion.lote?.cliente ?? "",
+        cantidadLote: d.inspeccion.lote ? Number(d.inspeccion.lote.cantidad) : 0,
         defDepto: defDeptoNombre,
         defectoId: d.defecto.id,
         defectoClave: d.defecto.clave,
@@ -2149,7 +2206,10 @@ export class InspeccionesService {
         paresDefectuosos: d.paresDefectuosos,
         notas: d.notas,
         inspectorId: d.inspeccion.inspectorId,
-        usuario: d.inspeccion.inspector.nombre || d.inspeccion.inspector.usuario,
+        usuario:
+          d.inspeccion.inspectorTexto ||
+          d.inspeccion.inspector.nombre ||
+          d.inspeccion.inspector.usuario,
         terminal: terminalNombre,
         terminalId: d.inspeccion.terminal?.id ?? d.inspeccion.terminalId ?? null,
         lugarDeteccion,
@@ -2417,12 +2477,29 @@ export class InspeccionesService {
       conditions.push(Prisma.sql`c.linea_id = ${params.lineaId}`);
     }
 
-    if (params.lineaTexto) {
-      conditions.push(Prisma.sql`c.linea_texto = ${params.lineaTexto}`);
-    }
-
     let requiereJoinDefecto = false;
     let requiereJoinLote = false;
+    let requiereJoinLineaDfAdo = false;
+
+    if (params.lineaTexto) {
+      if (params.departamentoAuditoriaId) {
+        conditions.push(Prisma.sql`c.linea_texto = ${params.lineaTexto}`);
+      } else {
+        requiereJoinLineaDfAdo = true;
+        conditions.push(
+          Prisma.sql`(
+            CASE
+              WHEN c.procedencia = 'LEGACY'
+                AND da_lin.codigo = 'ADORNO'
+                AND dr_lin.codigo = 'ACABADO'
+                AND oho_lin.archivo_origen = 'Df_Ado.txt'
+                THEN d.linea_responsable_texto
+              ELSE c.linea_texto
+            END = ${params.lineaTexto}
+          )`
+        );
+      }
+    }
 
     if (params.clasificacion) {
       requiereJoinDefecto = true;
@@ -2448,18 +2525,27 @@ export class InspeccionesService {
       const qNum = parseInt(q, 10);
       if (!isNaN(qNum)) {
         conditions.push(
-          Prisma.sql`(l.lote LIKE ${likeQ} OR l.modelo LIKE ${likeQ} OR l.lista LIKE ${likeQ} OR l.cliente LIKE ${likeQ} OR def.defecto LIKE ${likeQ} OR def.clave = ${qNum})`
+          Prisma.sql`(l.lote LIKE ${likeQ} OR l.modelo LIKE ${likeQ} OR c.modelo_texto LIKE ${likeQ} OR c.inspector_texto LIKE ${likeQ} OR l.lista LIKE ${likeQ} OR l.cliente LIKE ${likeQ} OR def.defecto LIKE ${likeQ} OR def.clave = ${qNum})`
         );
       } else {
         conditions.push(
-          Prisma.sql`(l.lote LIKE ${likeQ} OR l.modelo LIKE ${likeQ} OR l.lista LIKE ${likeQ} OR l.cliente LIKE ${likeQ} OR def.defecto LIKE ${likeQ})`
+          Prisma.sql`(l.lote LIKE ${likeQ} OR l.modelo LIKE ${likeQ} OR c.modelo_texto LIKE ${likeQ} OR c.inspector_texto LIKE ${likeQ} OR l.lista LIKE ${likeQ} OR l.cliente LIKE ${likeQ} OR def.defecto LIKE ${likeQ})`
         );
       }
     }
 
     const joinsSql = Prisma.sql`
       ${requiereJoinDefecto ? Prisma.sql`INNER JOIN defectos def ON def.id = d.defecto_id` : Prisma.empty}
-      ${requiereJoinLote ? Prisma.sql`INNER JOIN produccion_lotes l ON l.id = c.lote_id` : Prisma.empty}
+      ${requiereJoinLote ? Prisma.sql`LEFT JOIN produccion_lotes l ON l.id = c.lote_id` : Prisma.empty}
+      ${
+        requiereJoinLineaDfAdo
+          ? Prisma.sql`
+            INNER JOIN departamentos da_lin ON da_lin.id = c.departamento_auditoria_id
+            INNER JOIN departamentos dr_lin ON dr_lin.id = d.def_depto_id
+            LEFT JOIN inspecciones_historicas_origen oho_lin ON oho_lin.id = d.historico_origen_id
+          `
+          : Prisma.empty
+      }
     `;
 
     const whereSql = Prisma.join(conditions, " AND ");

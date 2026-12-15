@@ -164,6 +164,7 @@ export class ProyeccionService {
     for (const insp of inspeccionesConLote) {
       const deptoId = insp.departamentoAuditoriaId;
       const loteId = insp.loteId;
+      if (loteId == null) continue;
       const cant = Number(insp.lote?.cantidad) || 0;
 
       if (!lotesVistosPorDepto.has(deptoId)) {
@@ -290,6 +291,7 @@ export class ProyeccionService {
     for (const insp of inspeccionesLotes) {
       const deptoId = insp.departamentoAuditoriaId;
       const loteId = insp.loteId;
+      if (loteId == null) continue;
       const cant = Number(insp.lote?.cantidad) || 0;
 
       if (!lotesPorDepto.has(deptoId)) {

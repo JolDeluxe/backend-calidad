@@ -8,6 +8,7 @@
     "dev": "bun --watch src/index.ts",
     "start": "bun src/index.ts",
     "sync:legacy": "bun scripts/sync-legacy-incremental.ts",
+    "sync:adorno": "bun scripts/sync-adorno.ts",
     "typecheck": "tsc --noEmit",
     "typecheck:integration": "tsc --project tsconfig.integration.json --noEmit",
     "test": "bun scripts/run-backend-tests.ts",

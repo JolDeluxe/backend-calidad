@@ -26,7 +26,8 @@ export interface LegacyInspeccionData {
     lista: string;
     modelo: string;
     descripcion?: string | null;
-  };
+  } | null;
+  modeloTexto?: string | null;
   linea?: {
     id: number;
     codigo: string;
@@ -197,7 +198,7 @@ export class InspeccionesLegacyService {
     const lista = (inspeccion.lote?.lista || "").replace(/\t/g, " ").trim();
     const loteCod = (inspeccion.lote?.lote || "").replace(/\t/g, " ").trim();
     const lineaStr = (inspeccion.linea?.codigo || inspeccion.lineaTexto || "NA").replace(/\t/g, " ").trim();
-    const modelo = (inspeccion.lote?.modelo || "").replace(/\t/g, " ").trim();
+    const modelo = (inspeccion.lote?.modelo || inspeccion.modeloTexto || "").replace(/\t/g, " ").trim();
     const descripcion = (inspeccion.lote?.descripcion || "NA").replace(/\t/g, " ").trim() || "NA";
     const horma = (inspeccion.horma || "").replace(/\t/g, " ").trim();
     const usuario = (inspeccion.inspector?.nombre || inspeccion.inspector?.usuario || "INSPECTOR")

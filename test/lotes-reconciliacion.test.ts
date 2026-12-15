@@ -331,7 +331,7 @@ describe('Suite Exhaustiva de Reconciliación del Catálogo de Lotes (MBC)', () 
 
     expect(inspPost).not.toBeNull();
     expect(inspPost?.loteId).toBe(lote.id);
-    expect(inspPost?.lote.descripcion).toBe('NUEVA DESCRIPCION AUDITADA');
+    expect(inspPost?.lote?.descripcion).toBe('NUEVA DESCRIPCION AUDITADA');
 
     // Limpieza
     await prisma.inspeccionCabecera.delete({ where: { id: insp.id } });
