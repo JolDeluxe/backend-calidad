@@ -37,8 +37,7 @@ router.put(
 
 router.post(
   "/sincronizar-archivos",
-  requireRole(["SUPER_ADMIN", "ADMIN"]),
-  requirePermission("sincronizacion.gestionar"),
+  requireRole(["SUPER_ADMIN", "ADMIN", "COORD"]),
   (req, res, next) => kpisController.postSincronizarArchivos(req, res, next)
 );
 

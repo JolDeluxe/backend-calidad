@@ -93,17 +93,24 @@ export function obtenerOrdenPredeterminado(codigo: string, fallbackId?: number |
   return 500 + (fallbackId || 0);
 }
 
+const ROLES_DATOS_G_COMPLETO = new Set(["SUPER_ADMIN", "ADMIN", "COORD"]);
+
 /**
  * Obtiene las capacidades efectivas del usuario desde el backend (rol + excepciones individuales UsuarioPermiso).
  */
 export async function obtenerCapacidadesDatosG(usuarioId: number): Promise<CapacidadesDatosG> {
-  const { permisos } = await permissionsService.getPermisosEfectivos(usuarioId);
+  const { rolCodigo, permisos } = await permissionsService.getPermisosEfectivos(usuarioId);
   const set = new Set(permisos);
+  const esRolCompletoActivo =
+    permisos.length > 0 && ROLES_DATOS_G_COMPLETO.has(rolCodigo.toUpperCase());
+
   return {
-    puedeConsultar: set.has("reportes.consultar"),
+    puedeConsultar: esRolCompletoActivo || set.has("reportes.consultar"),
     puedeCapturarProduccion:
-      set.has("produccion_semanal.capturar") || set.has("produccion_semanal.corregir_cerrada"),
-    puedeConfigurarMetricas: set.has("reportes.configurar_metricas"),
+      esRolCompletoActivo ||
+      set.has("produccion_semanal.capturar") ||
+      set.has("produccion_semanal.corregir_cerrada"),
+    puedeConfigurarMetricas: esRolCompletoActivo || set.has("reportes.configurar_metricas"),
   };
 }
 
