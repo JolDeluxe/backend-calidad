@@ -3,6 +3,7 @@ import { env } from "./config/env";
 import { logger } from "./utils/logger";
 import { prisma } from "./config/database";
 import { legacySyncSchedulerService } from "./modules/inspecciones/services/legacy-sync-scheduler.service";
+import { adornoSyncSchedulerService } from "./modules/inspecciones/services/adorno-sync-scheduler.service";
 import { lotesSyncSchedulerService } from "./modules/lotes/services/lotes-sync-scheduler.service";
 import type { Server } from "node:http";
 
@@ -25,6 +26,7 @@ const shutdown = async (signal: string) => {
     //    a que cualquier sincronización activa en este proceso termine o registre interrupción limpia
     await Promise.all([
       legacySyncSchedulerService.gracefulShutdown(5000),
+      adornoSyncSchedulerService.gracefulShutdown(5000),
       lotesSyncSchedulerService.gracefulShutdown(5000),
     ]);
   } catch (err) {
@@ -108,7 +110,7 @@ async function startServer() {
       );
       logger.info(`👉 Health check disponible en: http://${env.SERVER_HOST}:${env.PORT}/health`);
 
-      // 3. Inicializar los schedulers (Legacy 05:00/20:00 y Lotes 06:00 America/Mexico_City)
+      // 3. Inicializar los schedulers (Legacy 02:00, Adorno Df_Ado 02:10 y Lotes 06:00 America/Mexico_City)
       //    y lanzar la recuperación controlada de sincronizaciones pendientes en segundo plano
       legacySyncSchedulerService
         .initializeBackendScheduler({
@@ -119,6 +121,18 @@ async function startServer() {
           logger.error(
             { err },
             "Error al inicializar el scheduler integrado de sincronización Legacy"
+          );
+        });
+
+      adornoSyncSchedulerService
+        .initializeBackendScheduler({
+          runRecoveryOnStart: true,
+          awaitRecovery: false,
+        })
+        .catch((err) => {
+          logger.error(
+            { err },
+            "Error al inicializar el scheduler integrado de sincronización ADORNO (Df_Ado.txt)"
           );
         });
 

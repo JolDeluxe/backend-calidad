@@ -22,6 +22,14 @@ import {
   buscarEquivalenciaExplicitaAdorno,
   construirIndiceEquivalenciasAdorno,
 } from "../src/modules/inspecciones/services/adorno-equivalencias";
+import {
+  AdornoSyncSchedulerService,
+  DEFAULT_ADORNO_CRON_EXPRESSION,
+  GLOBAL_ADORNO_LOCK_KEY,
+} from "../src/modules/inspecciones/services/adorno-sync-scheduler.service";
+import { legacySyncLockService } from "../src/modules/inspecciones/services/legacy-sync-lock.service";
+import { GLOBAL_WORKER_LOCK_KEY } from "../src/modules/inspecciones/services/legacy-sync-scheduler.service";
+import { ARCHIVO_ADORNO_TXT } from "../src/modules/inspecciones/services/adorno-sync.service";
 import { kpisService } from "../src/modules/kpis/kpis.service";
 import { inspeccionesService } from "../src/modules/inspecciones/services/inspecciones.service";
 import { acumuladoSemanalService } from "../src/modules/datos-g/services/acumulado-semanal.service";
@@ -1642,5 +1650,374 @@ describe("Exclusividad de línea L1/L2, Captura Online/Offline, Sincronizador AD
     expect(rEdit1?.lineaCaptura).toBe("L3");
     expect(rHermana2?.usuario).toBe("MBC Adorno 1"); // Cabecera hermana intacta
     expect(rHermana2?.lineaCaptura).toBe("L1");
+  });
+
+  test("AdornoSyncSchedulerService: cron 02:10 AM, lock independiente, cutoff y recuperación", async () => {
+    const scheduler = new AdornoSyncSchedulerService();
+
+    expect(DEFAULT_ADORNO_CRON_EXPRESSION).toBe("10 2 * * *");
+    expect(GLOBAL_ADORNO_LOCK_KEY).toBe("__WORKER_ADORNO_SYNC__");
+    expect(scheduler.validateExpression(DEFAULT_ADORNO_CRON_EXPRESSION)).toBe(true);
+
+    // 2026-12-15 02:15 AM America/Mexico_City = 08:15:00Z -> cutoff del mismo día 08:10:00Z
+    const afterCutoff = new Date("2026-12-15T08:15:00.000Z");
+    const cutoffSameDay = scheduler.getLastScheduledCutoffUtc(afterCutoff);
+    expect(cutoffSameDay.toISOString()).toBe("2026-12-15T08:10:00.000Z");
+
+    // 2026-12-15 02:05 AM America/Mexico_City = 08:05:00Z -> cutoff del día anterior 08:10:00Z
+    const beforeCutoff = new Date("2026-12-15T08:05:00.000Z");
+    const cutoffPrevDay = scheduler.getLastScheduledCutoffUtc(beforeCutoff);
+    expect(cutoffPrevDay.toISOString()).toBe("2026-12-14T08:10:00.000Z");
+
+    const init1 = await scheduler.initializeBackendScheduler({ runRecoveryOnStart: false });
+    expect(init1.alreadyInitialized).toBe(false);
+    const statusActive = scheduler.getStatus();
+    expect(statusActive.schedulerInitialized).toBe(true);
+    expect(statusActive.cronExpression).toBe("10 2 * * *");
+    expect(statusActive.timeZone).toBe("America/Mexico_City");
+
+    const init2 = await scheduler.initializeBackendScheduler({ runRecoveryOnStart: false });
+    expect(init2.alreadyInitialized).toBe(true);
+
+    // Simular ejecución EXITOSA posterior al cutoff de 2026-12-15 02:10 AM -> recuperación NO debe dispararse
+    const controlOk = await prisma.controlSincronizacionLegacy.create({
+      data: {
+        ejecucionUuid: `test-adorno-sched-${Date.now()}`,
+        archivo: ARCHIVO_ADORNO_TXT,
+        departamento: "ADORNO",
+        hashSha256Archivo: "test-scheduler-ok-hash",
+        tamanoBytes: BigInt(0),
+        fechaModificacionTxt: new Date("2026-12-15T08:10:00.000Z"),
+        iniciadoEn: new Date("2026-12-15T08:11:00.000Z"),
+        finalizadoEn: new Date("2026-12-15T08:11:02.000Z"),
+        estado: "EXITOSO",
+        registrosDetectados: 0,
+        registrosInsertados: 0,
+        registrosActualizados: 0,
+        registrosOmitidos: 0,
+        erroresCount: 0,
+      },
+    });
+    tempSyncIds.push(controlOk.id);
+
+    const recovery = await scheduler.checkAndRecoverMissedRun({
+      referenceNow: afterCutoff,
+    });
+    expect(recovery.cutoffUtc.toISOString()).toBe("2026-12-15T08:10:00.000Z");
+    expect(recovery.recoveryTriggered).toBe(false);
+
+    const shutdown = await scheduler.gracefulShutdown(1000);
+    expect(shutdown.waitedForActiveCycle).toBe(false);
+    expect(shutdown.completedBeforeTimeout).toBe(true);
+    expect(scheduler.getStatus().schedulerInitialized).toBe(false);
+  });
+
+  test("AdornoSyncSchedulerService: barrera contra Legacy, espera, recuperación, locks, huérfanos y gracefulShutdown", async () => {
+    // Crear archivo TXT fixture vacío (solo encabezado) en tmpdir para no tocar archivos reales
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "adorno-sched-"));
+    const emptyTxtPath = path.join(tmpDir, "Df_Ado_empty.txt");
+    fs.writeFileSync(
+      emptyTxtPath,
+      "No\tDepartamento\tFecha\tLista\tLote\tLinea\tModelo\tDescripcion\tDefDepto\tId\tDefecto\tPrs\tHorma\tUsuario\r\n",
+      "utf8"
+    );
+
+    const legacyOwner = "test-legacy-owner-" + Date.now();
+    const otherAdornoOwner = "test-other-adorno-owner-" + Date.now();
+
+    try {
+      // Asegurar que no haya filas EXITOSO recientes de Df_Ado.txt que oculten la recuperación
+      await prisma.controlSincronizacionLegacy.updateMany({
+        where: { archivo: ARCHIVO_ADORNO_TXT, estado: "EXITOSO" },
+        data: { estado: "FALLIDO" },
+      });
+
+      // 1. Legacy activo a las 02:10 -> ADORNO espera y programa un único sondeo
+      const scheduler1 = new AdornoSyncSchedulerService();
+      const acquiredLegacy = await legacySyncLockService.acquireLock(
+        GLOBAL_WORKER_LOCK_KEY,
+        legacyOwner,
+        60_000
+      );
+      expect(acquiredLegacy).toBe(true);
+
+      const resWait = await scheduler1.runCycle("CRON_SCHEDULED", {
+        filePath: emptyTxtPath,
+        dryRun: true,
+        legacyPollIntervalMs: 5000,
+      });
+      expect(resWait.skipped).toBe(true);
+      expect(resWait.skipReason).toBe("LEGACY_SYNC_ACTIVE");
+      expect(scheduler1.getStatus().waitLegacyAttemptCount).toBe(1);
+      expect(scheduler1.getStatus().nextLegacyPollAtUtc).not.toBeNull();
+
+      // 2. Legacy termina exitosamente -> ADORNO comienza
+      await legacySyncLockService.releaseLock(GLOBAL_WORKER_LOCK_KEY, legacyOwner);
+      const legOk = await prisma.controlSincronizacionLegacy.create({
+        data: {
+          ejecucionUuid: `test-leg-ok-${Date.now()}`,
+          archivo: "Defectos_Montado.txt",
+          departamento: "MONTADO",
+          hashSha256Archivo: "h1",
+          tamanoBytes: BigInt(10),
+          fechaModificacionTxt: new Date(),
+          estado: "EXITOSO",
+        },
+      });
+      tempSyncIds.push(legOk.id);
+
+      const resAfterOk = await scheduler1.runCycle("WAIT_AFTER_LEGACY", {
+        filePath: emptyTxtPath,
+        dryRun: true,
+      });
+      expect(resAfterOk.skipped).toBe(false);
+      expect(resAfterOk.result?.estado).toBe("SIMULADO");
+      expect(scheduler1.getStatus().waitLegacyAttemptCount).toBe(0);
+      await scheduler1.gracefulShutdown(500);
+
+      // 3. Legacy termina con errores (FALLIDO) y libera lock -> ADORNO comienza igualmente
+      const scheduler3 = new AdornoSyncSchedulerService();
+      const legFail = await prisma.controlSincronizacionLegacy.create({
+        data: {
+          ejecucionUuid: `test-leg-fail-${Date.now()}`,
+          archivo: "Defectos_corte.txt",
+          departamento: "CORTE",
+          hashSha256Archivo: "h2",
+          tamanoBytes: BigInt(10),
+          fechaModificacionTxt: new Date(),
+          estado: "FALLIDO",
+        },
+      });
+      tempSyncIds.push(legFail.id);
+
+      const resAfterFail = await scheduler3.runCycle("CRON_SCHEDULED", {
+        filePath: emptyTxtPath,
+        dryRun: true,
+      });
+      expect(resAfterFail.skipped).toBe(false);
+      expect(resAfterFail.result?.estado).toBe("SIMULADO");
+      await scheduler3.gracefulShutdown(500);
+
+      // 4. Reinicio del backend con Legacy activo -> no hay recuperación concurrente
+      const scheduler4 = new AdornoSyncSchedulerService();
+      await legacySyncLockService.acquireLock(GLOBAL_WORKER_LOCK_KEY, legacyOwner, 60_000);
+      const recWhileLegacy = await scheduler4.checkAndRecoverMissedRun({
+        filePath: emptyTxtPath,
+        dryRun: true,
+        legacyPollIntervalMs: 5000,
+      });
+      expect(recWhileLegacy.recoveryTriggered).toBe(false);
+      expect(recWhileLegacy.cycleOutcome?.skipReason).toBe("LEGACY_SYNC_ACTIVE");
+      expect(scheduler4.getStatus().nextLegacyPollAtUtc).not.toBeNull();
+      await scheduler4.gracefulShutdown(500);
+      await legacySyncLockService.releaseLock(GLOBAL_WORKER_LOCK_KEY, legacyOwner);
+
+      // 5. Dos eventos de recuperación simultáneos -> no duplican la sincronización
+      const scheduler5 = new AdornoSyncSchedulerService();
+      const origSync5 = adornoSyncService.sync.bind(adornoSyncService);
+      let syncCalls5 = 0;
+      (adornoSyncService as any).sync = async (opts: any) => {
+        syncCalls5++;
+        await new Promise((r) => setTimeout(r, 80));
+        return origSync5(opts);
+      };
+      try {
+        const [recA, recB] = await Promise.all([
+          scheduler5.checkAndRecoverMissedRun({ filePath: emptyTxtPath, dryRun: true }),
+          scheduler5.checkAndRecoverMissedRun({ filePath: emptyTxtPath, dryRun: true }),
+        ]);
+        expect(syncCalls5).toBe(1);
+        const triggeredCount = [recA, recB].filter((r) => r.recoveryTriggered).length;
+        expect(triggeredCount).toBe(1);
+      } finally {
+        (adornoSyncService as any).sync = origSync5;
+        await scheduler5.gracefulShutdown(500);
+      }
+
+      // 6. Reintento pendiente y nuevo evento cron -> no generan dos ejecuciones (cancela timer previo)
+      const scheduler6 = new AdornoSyncSchedulerService();
+      scheduler6.scheduleRetry(60_000, { filePath: emptyTxtPath, dryRun: true });
+      expect(scheduler6.getStatus().nextRetryAtUtc).not.toBeNull();
+      const cronRes6 = await scheduler6.runCycle("CRON_SCHEDULED", {
+        filePath: emptyTxtPath,
+        dryRun: true,
+      });
+      expect(cronRes6.skipped).toBe(false);
+      expect(scheduler6.getStatus().nextRetryAtUtc).toBeNull();
+      expect(scheduler6.getStatus().retryAttemptCount).toBe(0);
+      await scheduler6.gracefulShutdown(500);
+
+      // 7. Lock perteneciente a otra instancia -> no se libera
+      const acquiredOther = await legacySyncLockService.acquireLock(
+        GLOBAL_ADORNO_LOCK_KEY,
+        otherAdornoOwner,
+        60_000
+      );
+      expect(acquiredOther).toBe(true);
+      const releasedWrongOwner = await legacySyncLockService.releaseLock(
+        GLOBAL_ADORNO_LOCK_KEY,
+        "uuid-ajeno-invalido"
+      );
+      expect(releasedWrongOwner).toBe(false);
+      const lockStateAfterWrong = await legacySyncLockService.getLockState(GLOBAL_ADORNO_LOCK_KEY);
+      expect(lockStateAfterWrong?.propietarioUuid).toBe(otherAdornoOwner);
+
+      // 8. Ejecución huérfana se recupera sin afectar una ejecución vigente
+      const enProcesoRow = await prisma.controlSincronizacionLegacy.create({
+        data: {
+          ejecucionUuid: `test-adorno-en-proc-${Date.now()}`,
+          archivo: ARCHIVO_ADORNO_TXT,
+          departamento: "ADORNO",
+          hashSha256Archivo: "h-proc",
+          tamanoBytes: BigInt(0),
+          fechaModificacionTxt: new Date(),
+          iniciadoEn: new Date(Date.now() - 15 * 60 * 1000),
+          estado: "EN_PROCESO",
+        },
+      });
+      tempSyncIds.push(enProcesoRow.id);
+
+      // Con lock ajeno vigente, NO debe limpiar ni marcar como FALLIDO
+      const scheduler8 = new AdornoSyncSchedulerService();
+      const cleanedLocked = await scheduler8.cleanupOrphanedAdornoExecutions(new Date(), 60_000);
+      expect(cleanedLocked).toBe(0);
+      const stillRunning = await prisma.controlSincronizacionLegacy.findUnique({
+        where: { id: enProcesoRow.id },
+      });
+      expect(stillRunning?.estado).toBe("EN_PROCESO");
+
+      // Sin lock vigente, SÍ limpia la huérfana a FALLIDO
+      await legacySyncLockService.releaseLock(GLOBAL_ADORNO_LOCK_KEY, otherAdornoOwner);
+      const cleanedOrphan = await scheduler8.cleanupOrphanedAdornoExecutions(new Date(), 60_000);
+      expect(cleanedOrphan).toBeGreaterThanOrEqual(1);
+      const markedFailed = await prisma.controlSincronizacionLegacy.findUnique({
+        where: { id: enProcesoRow.id },
+      });
+      expect(markedFailed?.estado).toBe("FALLIDO");
+      await scheduler8.gracefulShutdown(500);
+
+      // 9. Graceful shutdown y timeout -> libera solo lock propio, no deja estados falsos ni timers
+      const scheduler9 = new AdornoSyncSchedulerService();
+      const origSync9 = adornoSyncService.sync.bind(adornoSyncService);
+      let resolveSlowSync: (() => void) | null = null;
+      (adornoSyncService as any).sync = async () => {
+        await new Promise<void>((r) => {
+          resolveSlowSync = r;
+        });
+        return {
+          archivo: ARCHIVO_ADORNO_TXT,
+          dryRun: true,
+          estado: "SIMULADO",
+          totalLineasLeidas: 0,
+          coincidenciasExactas: 0,
+          resueltosPorEquivalencia: 0,
+          omitidosPorRegla: 0,
+          ambiguos: 0,
+          noIdentificados: 0,
+          filasIncompletas: 0,
+          filasConErrorFormato: 0,
+          nuevosPorInsertar: 0,
+          yaExistentesOmitidos: 0,
+          actualizadosPorCambio: 0,
+          pendientes: [],
+          resumenPendientesAgrupado: [],
+        };
+      };
+
+      const slowCyclePromise = scheduler9.runCycle("CRON_SCHEDULED", {
+        filePath: emptyTxtPath,
+        dryRun: true,
+      });
+      await new Promise((r) => setTimeout(r, 30));
+
+      const shutdownTimedOut = await scheduler9.gracefulShutdown(50);
+      expect(shutdownTimedOut.waitedForActiveCycle).toBe(true);
+      expect(shutdownTimedOut.completedBeforeTimeout).toBe(false);
+      expect(shutdownTimedOut.interruptedOwnerUuid).not.toBeNull();
+
+      // El lock global NO se libera anticipadamente mientras sync sigue activo
+      const lockAfterTimeout = await legacySyncLockService.getLockState(GLOBAL_ADORNO_LOCK_KEY);
+      expect(lockAfterTimeout?.propietarioUuid).toBe(shutdownTimedOut.interruptedOwnerUuid);
+
+      // Una instancia nueva NO puede iniciar ADORNO mientras la anterior siga trabajando
+      const newInstance = new AdornoSyncSchedulerService();
+      const blockedByPrev = await newInstance.runCycle("CRON_SCHEDULED", {
+        filePath: emptyTxtPath,
+        dryRun: true,
+      });
+      expect(blockedByPrev.skipped).toBe(true);
+      expect(blockedByPrev.skipReason).toBe("GLOBAL_LOCK_HELD");
+      await newInstance.gracefulShutdown(100);
+
+      // Nueva solicitud sobre la instancia en apagado también se rechaza
+      const rejectedAfterShutdown = await scheduler9.runCycle("CRON_SCHEDULED", {
+        filePath: emptyTxtPath,
+        dryRun: true,
+      });
+      expect(rejectedAfterShutdown.skipped).toBe(true);
+      expect(rejectedAfterShutdown.skipReason).toBe("SHUTTING_DOWN");
+
+      // Desbloquear la promesa mock: al concluir realmente, su finally libera su propio lock
+      (resolveSlowSync as (() => void) | null)?.();
+      await slowCyclePromise;
+      const lockAfterFinish = await legacySyncLockService.getLockState(GLOBAL_ADORNO_LOCK_KEY);
+      expect(lockAfterFinish?.propietarioUuid).toBeNull();
+
+      (adornoSyncService as any).sync = origSync9;
+    } finally {
+      await legacySyncLockService.releaseLock(GLOBAL_WORKER_LOCK_KEY, legacyOwner).catch(() => {});
+      await legacySyncLockService.releaseLock(GLOBAL_ADORNO_LOCK_KEY, otherAdornoOwner).catch(() => {});
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("AdornoSyncService: cancelación segura con shouldAbort hace rollback total y libera lock propio", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "adorno-abort-"));
+    const txtPath = path.join(tmpDir, "Df_Ado_abort.txt");
+    const defAcabadoSeed = await prisma.defecto.findFirst({
+      where: { eliminadoEn: null, departamento: { codigo: "ACABADO" } },
+      select: { defecto: true },
+    });
+    expect(defAcabadoSeed).not.toBeNull();
+
+    // 2 filas reales con modelo sintético único MODABORT99
+    fs.writeFileSync(
+      txtPath,
+      [
+        "No\tDepartamento\tFecha\tLista\tLote\tLinea\tModelo\tDescripcion\tDefDepto\tId\tDefecto\tPrs\tHorma\tUsuario",
+        `\tADORNO\t 08 / 12 / 2026 \t\t\tL1\tMODABORT99\t\tACABADO\t\t${defAcabadoSeed!.defecto}\t2\t\tMBC Adorno 1`,
+        `\tADORNO\t 08 / 12 / 2026 \t\t\tL2\tMODABORT99\t\tACABADO\t\t${defAcabadoSeed!.defecto}\t1\t\tMBC Adorno 2`,
+      ].join("\r\n"),
+      "utf8"
+    );
+
+    try {
+      // Disparar shouldAbort durante la 2da fila dentro de la transacción (después de insertar la 1ra en tx)
+      let abortChecks = 0;
+      const resAbort = await adornoSyncService.sync({
+        filePath: txtPath,
+        dryRun: false,
+        shouldAbort: () => {
+          abortChecks++;
+          return abortChecks >= 6 ? "CANCEL_TEST_ABORT" : false;
+        },
+      });
+
+      if (resAbort.sincronizacionId) tempSyncIds.push(resAbort.sincronizacionId);
+      expect(resAbort.estado).toBe("FALLIDO");
+      expect(resAbort.mensajeError).toContain("CANCELACION_SEGURA_ADORNO");
+
+      // Verificar rollback total: cero filas persistidas para MODABORT99
+      const persisted = await prisma.inspeccionHistoricaOrigen.count({
+        where: { archivoOrigen: ARCHIVO_ADORNO_TXT, modelo: "MODABORT99" },
+      });
+      expect(persisted).toBe(0);
+
+      // El lock de archivo quedó liberado tras la cancelación
+      const fileLock = await legacySyncLockService.getLockState(ARCHIVO_ADORNO_TXT);
+      expect(fileLock?.propietarioUuid ?? null).toBeNull();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

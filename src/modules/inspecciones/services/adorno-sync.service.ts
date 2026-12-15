@@ -34,6 +34,8 @@ export interface AdornoSyncOptions {
   lockTtlMs?: number;
   /** Lista opcional de equivalencias explícitas (por defecto EQUIVALENCIAS_EXPLICITAS_ADORNO). */
   equivalencias?: EquivalenciaAdornoRule[];
+  /** Callback de cancelación segura evaluado antes de escrituras en MySQL (rollback limpio si retorna truthy). */
+  shouldAbort?: () => boolean | string | null | Promise<boolean | string | null>;
 }
 
 export interface AdornoPendienteItem {
@@ -864,6 +866,20 @@ export class AdornoSyncService {
     const lockTtlMs = options.lockTtlMs ?? 120_000;
     const ownerUuid = legacySyncLockService.generateOwnerUuid();
 
+    const checkShouldAbort = async (stage: string): Promise<void> => {
+      if (!options.shouldAbort) return;
+      const reason = await options.shouldAbort();
+      if (reason) {
+        const msg =
+          typeof reason === 'string' && reason.trim().length > 0
+            ? reason
+            : `Sincronización ADORNO cancelada de forma segura en etapa ${stage}.`;
+        throw new Error(`CANCELACION_SEGURA_ADORNO: ${msg}`);
+      }
+    };
+
+    await checkShouldAbort('BEFORE_ACQUIRE_LOCK');
+
     if (!dryRun) {
       const acquired = await legacySyncLockService.acquireLock(
         ARCHIVO_ADORNO_TXT,
@@ -905,6 +921,7 @@ export class AdornoSyncService {
       const fileHash = crypto.createHash('sha256').update(fileBuffer).digest('hex');
 
       if (!dryRun) {
+        await checkShouldAbort('BEFORE_START_EXECUTION');
         const execInit = await legacySyncLockService.startExecution({
           archivo: ARCHIVO_ADORNO_TXT,
           departamento: 'ADORNO',
@@ -1163,8 +1180,10 @@ export class AdornoSyncService {
       }
 
       if (toInsert.length > 0 || toUpdate.length > 0) {
+        await checkShouldAbort('BEFORE_TRANSACTION');
         await prisma.$transaction(
           async (tx) => {
+            await checkShouldAbort('TX_START');
             // Solo buscar lotes reales existentes si el TXT trajo un código de lote real;
             // nunca fabricar lotes ficticios LOTE-* ni lista 'N/A'.
             const lotesRealesTxt = Array.from(
@@ -1216,6 +1235,7 @@ export class AdornoSyncService {
                 return existingHeader.id;
               }
 
+              await checkShouldAbort('BEFORE_CREATE_HEADER');
               const rand = crypto.randomBytes(3).toString('hex').toUpperCase();
               const folio = `ADO-${row.fechaIso.replace(/-/g, '')}-${rand}`.substring(0, 30);
 
@@ -1243,6 +1263,7 @@ export class AdornoSyncService {
             };
 
             for (const row of toInsert) {
+              await checkShouldAbort('BEFORE_INSERT_ROW');
               const loteId = row.loteTxt ? (loteIdMap.get(row.loteTxt) ?? null) : null;
 
               const anioOrigen = row.fechaParseada.getUTCFullYear();
@@ -1286,6 +1307,7 @@ export class AdornoSyncService {
             }
 
             for (const { row, existing, esLegacyPreexistente } of toUpdate) {
+              await checkShouldAbort('BEFORE_UPDATE_ROW');
               const nuevaLineaOrigen =
                 esLegacyPreexistente && existing.linea !== null && row.lineaTxt === null
                   ? existing.linea
@@ -1416,6 +1438,8 @@ export class AdornoSyncService {
         );
       }
 
+      await checkShouldAbort('BEFORE_COMPLETE_EXECUTION');
+
       if (executionRecordId) {
         await legacySyncLockService.completeExecution(executionRecordId, {
           registrosDetectados: parsed.totalLineasLeidas,
@@ -1453,6 +1477,7 @@ export class AdornoSyncService {
       };
     } catch (err: any) {
       const errorMsg = err?.message || String(err);
+
       if (executionRecordId) {
         await legacySyncLockService.failExecution(executionRecordId, {
           mensaje: errorMsg,
