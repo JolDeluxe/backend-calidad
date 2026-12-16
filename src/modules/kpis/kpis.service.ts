@@ -8,6 +8,7 @@ import {
   resolverConfiguracionDepartamentosEnSemana,
   resolverMetaGeneralEnSemana,
 } from "../datos-g/services/datos-g-config.utils";
+import { resolverAgrupacionesKpi } from "./kpis-agrupaciones.config";
 import {
   adornoSyncSchedulerService,
   GLOBAL_ADORNO_LOCK_KEY,
@@ -50,11 +51,16 @@ export interface KpiTendenciaPunto {
 
 export interface KpiFichaDepartamento {
   fichaId: string;
-  departamentoId: number;
+  departamentoId: number | null;
   codigo: string;
   nombre: string;
   lineaCodigo: string | null;
   esAcabadoPorLinea: boolean;
+  esAgrupacion?: boolean;
+  integrantesIds?: number[];
+  mostrarIndiceDefectos?: boolean;
+  mostrarTendenciaSemanal?: boolean;
+  mostrarEficiencia?: boolean;
   kpis: {
     semana: number;
     anio: number;
@@ -482,15 +488,21 @@ export class KpisService {
 
     const construirFicha = (opts: {
       fichaId: string;
-      departamentoId: number;
+      departamentoId: number | null;
+      departamentoIds: number[];
       codigo: string;
       nombre: string;
       lineaCodigo: string | null;
       esAcabadoPorLinea: boolean;
+      esAgrupacion?: boolean;
+      mostrarIndiceDefectos?: boolean;
+      mostrarTendenciaSemanal?: boolean;
+      mostrarEficiencia?: boolean;
       metaDefectoPct: number | null;
     }): KpiFichaDepartamento => {
+      const deptoSet = new Set(opts.departamentoIds);
       const filasSemana = semanaAggRows.filter((r) => {
-        if (r.defDeptoId !== opts.departamentoId) return false;
+        if (!deptoSet.has(r.defDeptoId)) return false;
         if (
           opts.lineaCodigo !== null &&
           normalizarLineaProd(r.lineaTexto) !== opts.lineaCodigo
@@ -518,7 +530,7 @@ export class KpisService {
         const pares = Number(r.totalPares) || 0;
         defectosTotales += pares;
         desgloseMap.set(r.audDeptoId, (desgloseMap.get(r.audDeptoId) || 0) + pares);
-        if (r.audDeptoId !== opts.departamentoId) {
+        if (!deptoSet.has(r.audDeptoId)) {
           defectosEnOtrasAreas += pares;
         }
 
@@ -542,13 +554,18 @@ export class KpisService {
           (entry.desglosePorArea[areaNombre] || 0) + pares;
       }
 
-      const regProdObj = prodPorSemDepto.get(
-        `${objetivo.yearWeek}:${opts.departamentoId}`
-      );
-      const produccionLograda = regProdObj?.prod || 0;
-      const devoluciones = opts.esAcabadoPorLinea ? 0 : regProdObj?.dev || 0;
+      let produccionLograda = 0;
+      for (const depId of opts.departamentoIds) {
+        produccionLograda += prodPorSemDepto.get(`${objetivo.yearWeek}:${depId}`)?.prod || 0;
+      }
+      const regProdObj =
+        !opts.esAgrupacion && opts.departamentoId !== null
+          ? prodPorSemDepto.get(`${objetivo.yearWeek}:${opts.departamentoId}`)
+          : undefined;
+      const devoluciones =
+        opts.esAgrupacion || opts.esAcabadoPorLinea ? 0 : regProdObj?.dev || 0;
       const indiceDefectosPct =
-        produccionLograda > 0
+        opts.mostrarIndiceDefectos !== false && produccionLograda > 0
           ? Number(((defectosTotales / produccionLograda) * 100).toFixed(2))
           : 0;
 
@@ -567,15 +584,17 @@ export class KpisService {
         .sort((a, b) => b.cantidad - a.cantidad);
 
       const porcentajeEficiencia =
-        produccionLograda > 0
-          ? Number(
-              Math.max(
-                0,
-                100 -
-                  ((defectosEnOtrasAreas + devoluciones) / produccionLograda) * 100
-              ).toFixed(2)
-            )
-          : 100;
+        opts.mostrarEficiencia === false
+          ? 0
+          : produccionLograda > 0
+            ? Number(
+                Math.max(
+                  0,
+                  100 -
+                    ((defectosEnOtrasAreas + devoluciones) / produccionLograda) * 100
+                ).toFixed(2)
+              )
+            : 100;
 
       const ordenadosSemana = Array.from(topSemanaMap.values()).sort(
         (a, b) => b.totalPares - a.totalPares
@@ -599,29 +618,40 @@ export class KpisService {
           desglosePorArea: x.desglosePorArea,
         }));
 
-      const tendenciaSemanal: KpiTendenciaPunto[] = ventanaTendencia.map((sem) => {
-        const defs =
-          opts.lineaCodigo !== null
-            ? defPorSemDeptoLinea.get(
-                `${sem.yearWeek}:${opts.departamentoId}:${opts.lineaCodigo}`
-              ) || 0
-            : defPorSemDepto.get(`${sem.yearWeek}:${opts.departamentoId}`) || 0;
-        const prod =
-          prodPorSemDepto.get(`${sem.yearWeek}:${opts.departamentoId}`)?.prod || 0;
-        return {
-          anioIso: sem.anioIso,
-          semanaIso: sem.semanaIso,
-          yearWeek: sem.yearWeek,
-          defectos: defs,
-          produccion: prod,
-          porcentaje: prod > 0 ? Number(((defs / prod) * 100).toFixed(2)) : 0,
-        };
-      });
+      const tendenciaSemanal: KpiTendenciaPunto[] =
+        opts.mostrarTendenciaSemanal === false
+          ? []
+          : ventanaTendencia.map((sem) => {
+              let defs = 0;
+              if (opts.lineaCodigo !== null && opts.departamentoId !== null) {
+                defs =
+                  defPorSemDeptoLinea.get(
+                    `${sem.yearWeek}:${opts.departamentoId}:${opts.lineaCodigo}`
+                  ) || 0;
+              } else {
+                for (const depId of opts.departamentoIds) {
+                  defs += defPorSemDepto.get(`${sem.yearWeek}:${depId}`) || 0;
+                }
+              }
+              const prod =
+                !opts.esAgrupacion && opts.departamentoId !== null
+                  ? prodPorSemDepto.get(`${sem.yearWeek}:${opts.departamentoId}`)
+                      ?.prod || 0
+                  : 0;
+              return {
+                anioIso: sem.anioIso,
+                semanaIso: sem.semanaIso,
+                yearWeek: sem.yearWeek,
+                defectos: defs,
+                produccion: prod,
+                porcentaje: prod > 0 ? Number(((defs / prod) * 100).toFixed(2)) : 0,
+              };
+            });
 
       const fuenteAnual = opts.lineaCodigo !== null ? anualAcabadoRows : anualAggRows;
       const topAnualMap = new Map<number, KpiTopDefectoItem>();
       for (const r of fuenteAnual) {
-        if (r.defDeptoId !== opts.departamentoId) continue;
+        if (!deptoSet.has(r.defDeptoId)) continue;
         if (
           opts.lineaCodigo !== null &&
           normalizarLineaProd(r.lineaTexto) !== opts.lineaCodigo
@@ -655,6 +685,15 @@ export class KpisService {
         nombre: opts.nombre,
         lineaCodigo: opts.lineaCodigo,
         esAcabadoPorLinea: opts.esAcabadoPorLinea,
+        ...(opts.esAgrupacion
+          ? {
+              esAgrupacion: true,
+              integrantesIds: opts.departamentoIds,
+              mostrarIndiceDefectos: opts.mostrarIndiceDefectos ?? false,
+              mostrarTendenciaSemanal: opts.mostrarTendenciaSemanal ?? false,
+              mostrarEficiencia: opts.mostrarEficiencia ?? false,
+            }
+          : {}),
         kpis: {
           semana: objetivo.semanaIso,
           anio: objetivo.anioIso,
@@ -676,6 +715,20 @@ export class KpisService {
       };
     };
 
+    const agrupacionesResueltas =
+      !params.departamentoId && !params.lineaId
+        ? resolverAgrupacionesKpi(
+            deptosReporte
+              .filter((c) => c.departamentoId !== null)
+              .map((c) => ({
+                id: c.departamentoId!,
+                codigo: c.codigo,
+                nombre: c.nombre,
+              }))
+          )
+        : [];
+    const agrupacionesInsertadas = new Set<string>();
+
     const fichas: KpiFichaDepartamento[] = [];
     for (const cfg of deptosReporte) {
       const deptoId = cfg.departamentoId!;
@@ -688,6 +741,7 @@ export class KpisService {
           construirFicha({
             fichaId: `DEPTO:${deptoId}:GENERAL`,
             departamentoId: deptoId,
+            departamentoIds: [deptoId],
             codigo: cfg.codigo,
             nombre: cfg.nombre,
             lineaCodigo: null,
@@ -711,6 +765,7 @@ export class KpisService {
             construirFicha({
               fichaId: `DEPTO:${deptoId}:${linCod}`,
               departamentoId: deptoId,
+              departamentoIds: [deptoId],
               codigo: cfg.codigo,
               nombre: `${cfg.nombre} — Línea ${linCod.slice(1)}`,
               lineaCodigo: linCod,
@@ -719,6 +774,54 @@ export class KpisService {
             })
           );
         }
+      }
+
+      // Insertar agrupaciones inmediatamente después del departamento ancla configurado
+      const codigoCfgNorm = cfg.codigo.trim().toUpperCase().replace(/\s+/g, "_");
+      for (const agr of agrupacionesResueltas) {
+        if (
+          !agrupacionesInsertadas.has(agr.claveDeptoReporte) &&
+          agr.insertarDespuesDeCodigo === codigoCfgNorm
+        ) {
+          agrupacionesInsertadas.add(agr.claveDeptoReporte);
+          fichas.push(
+            construirFicha({
+              fichaId: agr.claveDeptoReporte,
+              departamentoId: null,
+              departamentoIds: agr.integrantesIds,
+              codigo: agr.codigo,
+              nombre: agr.nombre,
+              lineaCodigo: null,
+              esAcabadoPorLinea: false,
+              esAgrupacion: true,
+              mostrarIndiceDefectos: agr.mostrarIndiceDefectos,
+              mostrarTendenciaSemanal: agr.mostrarTendenciaSemanal,
+              mostrarEficiencia: agr.mostrarEficiencia,
+              metaDefectoPct: null,
+            })
+          );
+        }
+      }
+    }
+
+    for (const agr of agrupacionesResueltas) {
+      if (!agrupacionesInsertadas.has(agr.claveDeptoReporte)) {
+        fichas.push(
+          construirFicha({
+            fichaId: agr.claveDeptoReporte,
+            departamentoId: null,
+            departamentoIds: agr.integrantesIds,
+            codigo: agr.codigo,
+            nombre: agr.nombre,
+            lineaCodigo: null,
+            esAcabadoPorLinea: false,
+            esAgrupacion: true,
+            mostrarIndiceDefectos: agr.mostrarIndiceDefectos,
+            mostrarTendenciaSemanal: agr.mostrarTendenciaSemanal,
+            mostrarEficiencia: agr.mostrarEficiencia,
+            metaDefectoPct: null,
+          })
+        );
       }
     }
 
