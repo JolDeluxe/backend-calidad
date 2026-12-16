@@ -131,7 +131,15 @@ export function parseFechaLegacy(fechaRaw: string): Date | null {
   const mo = parseInt(m[2], 10) - 1;
   const y = parseInt(m[3], 10);
   if (y < 2000 || y > 2100 || mo < 0 || mo > 11 || d < 1 || d > 31) return null;
-  return new Date(Date.UTC(y, mo, d, 12, 0, 0));
+  const dt = new Date(Date.UTC(y, mo, d, 12, 0, 0));
+  if (
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== mo ||
+    dt.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  return dt;
 }
 
 export function calcularHashFilaCanonico(params: {

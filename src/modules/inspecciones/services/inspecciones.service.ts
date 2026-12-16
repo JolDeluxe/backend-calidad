@@ -2188,6 +2188,7 @@ export class InspeccionesService {
         folio: d.inspeccion.folio,
         departamentoAuditoria: deptoAuditoriaNombre,
         departamentoAuditoriaCodigo: d.inspeccion.departamentoAuditoria.codigo,
+        procedencia: d.inspeccion.procedencia,
         fecha: d.inspeccion.fechaInspeccion,
         lista: d.inspeccion.lote?.lista ?? "",
         lote: d.inspeccion.lote?.lote ?? "",

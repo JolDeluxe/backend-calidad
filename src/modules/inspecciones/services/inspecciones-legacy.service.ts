@@ -2,11 +2,13 @@ import { existsSync, mkdirSync, readFileSync, appendFileSync, writeFileSync } fr
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { logger } from "../../../utils/logger";
+import { getPartesFechaMexico } from "../../../utils/timezone";
 
 export interface LegacyInspeccionData {
   id: number;
   folio: string;
   claveIdempotencia?: string | null;
+  procedencia?: string | null;
   fechaInspeccion: Date | string;
   horma?: string | null;
   lineaTexto?: string | null;
@@ -143,13 +145,24 @@ export class InspeccionesLegacyService {
 
   /**
    * Formatea una fecha a ` DD / MM / YYYY ` tal como lo genera la macro de Excel legacy.
+   * - `LEGACY`: la fecha fue almacenada al mediodía UTC (12:00:00Z) representando un día calendario sin hora.
+   * - `WEB` (u otros): conserva su instante real y toma el día calendario operativo en `America/Mexico_City`.
    */
-  formatLegacyDate(dateInput: Date | string): string {
+  formatLegacyDate(dateInput: Date | string, procedencia?: string | null): string {
     const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
     const validDate = Number.isNaN(d.getTime()) ? new Date() : d;
-    const dd = String(validDate.getUTCDate()).padStart(2, "0");
-    const mm = String(validDate.getUTCMonth() + 1).padStart(2, "0");
-    const yyyy = validDate.getUTCFullYear();
+
+    if (procedencia === "LEGACY") {
+      const dd = String(validDate.getUTCDate()).padStart(2, "0");
+      const mm = String(validDate.getUTCMonth() + 1).padStart(2, "0");
+      const yyyy = validDate.getUTCFullYear();
+      return ` ${dd} / ${mm} / ${yyyy} `;
+    }
+
+    const partesMex = getPartesFechaMexico(validDate);
+    const dd = String(partesMex.dia).padStart(2, "0");
+    const mm = String(partesMex.mes).padStart(2, "0");
+    const yyyy = partesMex.anio;
     return ` ${dd} / ${mm} / ${yyyy} `;
   }
 
@@ -194,7 +207,7 @@ export class InspeccionesLegacyService {
     const esAviosSinLinea = deptoCode === "AVIOS";
     const esAdornoIndividual = deptoCode === "ADORNO";
 
-    const fechaStr = this.formatLegacyDate(inspeccion.fechaInspeccion);
+    const fechaStr = this.formatLegacyDate(inspeccion.fechaInspeccion, inspeccion.procedencia);
     const lista = (inspeccion.lote?.lista || "").replace(/\t/g, " ").trim();
     const loteCod = (inspeccion.lote?.lote || "").replace(/\t/g, " ").trim();
     const lineaStr = (inspeccion.linea?.codigo || inspeccion.lineaTexto || "NA").replace(/\t/g, " ").trim();
