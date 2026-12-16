@@ -9,10 +9,13 @@ import { matrizVisibilidadDefectosService } from "../../defectos/services/matriz
 import { terminalsService } from "../../auth/services/terminals.service";
 import {
   clasificarDefectoEnTerminal,
+  construirContextoEquivalenciasExternos,
   construirNomenclaturaDefecto,
+  construirWhereExternosConEquivalencia,
   resolverLugarDeteccionTerminal,
   type TerminalDepartamentoSnapshotItem,
 } from "../utils/nomenclatura-defectos";
+import { resolverAgrupacionesKpi } from "../../kpis/kpis-agrupaciones.config";
 import {
   NOMBRES_MESES_ES,
   formatearDiaDisponible,
@@ -145,6 +148,7 @@ export interface FiltrosBaseInspeccionesParams {
   fechaHasta?: string | Date;
   terminalId?: number;
   soloEliminados?: boolean;
+  soloExternos?: boolean;
 }
 
 export interface GetInspeccionesParams extends FiltrosBaseInspeccionesParams {
@@ -1876,13 +1880,44 @@ export class InspeccionesService {
     };
   }
 
+  private async resolverContextoEquivalenciasExternos() {
+    const [departamentos, terminales] = await Promise.all([
+      prisma.departamento.findMany({
+        where: { estado: "ACTIVO", eliminadoEn: null },
+        select: { id: true, codigo: true, nombre: true },
+      }),
+      prisma.terminal.findMany({
+        where: { estado: "ACTIVO" },
+        select: {
+          id: true,
+          nombre: true,
+          departamentos: {
+            where: { activo: true },
+            select: { departamentoId: true },
+          },
+        },
+      }),
+    ]);
+
+    const agrupaciones = resolverAgrupacionesKpi(departamentos);
+    return construirContextoEquivalenciasExternos({
+      departamentosIds: departamentos.map((d) => d.id),
+      gruposEquivalentes: agrupaciones.map((g) => g.integrantesIds),
+      terminalesCompartidas: terminales.map((t) => ({
+        id: t.id,
+        nombre: t.nombre,
+        departamentosIds: t.departamentos.map((td) => td.departamentoId),
+      })),
+    });
+  }
+
   /**
    * Construye la condición Prisma `where` unificada tanto para `getFilasInspeccion` como para `exportarFilasInspeccion`.
    */
-  private construirWhereFilasInspeccion(params: FiltrosBaseInspeccionesParams): {
+  private async construirWhereFilasInspeccion(params: FiltrosBaseInspeccionesParams): Promise<{
     where: Record<string, unknown>;
     periodo: ModalidadPeriodoInspeccion;
-  } {
+  }> {
     this.validarAlcanceDepartamental(params);
 
     const where: Record<string, unknown> = {
@@ -1981,6 +2016,11 @@ export class InspeccionesService {
       if (!params.soloEliminados) {
         (where.inspeccion as any).eliminadoEn = null;
       }
+    }
+
+    if (params.soloExternos) {
+      const contextoExternos = await this.resolverContextoEquivalenciasExternos();
+      andConditions.push(construirWhereExternosConEquivalencia(contextoExternos));
     }
 
     // 3. Filtro temporal con intervalos semiabiertos [inicioUtc, finUtc) en America/Mexico_City
@@ -2235,7 +2275,7 @@ export class InspeccionesService {
    * Distingue explícitamente entre `total` / `totalDefectos` (incidencias) y `totalInspecciones` (sesiones de lote).
    */
   async getFilasInspeccion(params: GetInspeccionesParams) {
-    const { where, periodo } = this.construirWhereFilasInspeccion(params);
+    const { where, periodo } = await this.construirWhereFilasInspeccion(params);
 
     const esUltimos = !params.soloEliminados && periodo === "ultimos";
     const take = esUltimos ? 30 : params.limit;
@@ -2296,7 +2336,7 @@ export class InspeccionesService {
    * correspondencia 1:1 entre la consulta y la exportación y protegiendo la memoria del servidor.
    */
   async exportarFilasInspeccion(params: ExportarFilasInspeccionParams) {
-    const { where, periodo } = this.construirWhereFilasInspeccion(params);
+    const { where, periodo } = await this.construirWhereFilasInspeccion(params);
     const esUltimos = !params.soloEliminados && periodo === "ultimos";
 
     if (esUltimos) {

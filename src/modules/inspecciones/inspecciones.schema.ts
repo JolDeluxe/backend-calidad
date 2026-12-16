@@ -89,6 +89,7 @@ const filtrosComunesInspeccionesShape = {
   mes: z.coerce.number().int().min(1).max(12).optional(),
   anio: z.coerce.number().int().min(2020).max(2100).optional(),
   soloEliminados: z.preprocess((val) => val === "true" || val === true, z.boolean()).optional(),
+  soloExternos: z.preprocess((val) => val === "true" || val === true, z.boolean()).optional(),
 };
 
 function validarReglasTemporalesInspeccion(
@@ -263,6 +264,7 @@ export const getPeriodosDisponiblesQuerySchema = z.object({
   inspectorId: z.coerce.number().int().positive().optional(),
   terminalId: z.coerce.number().int().positive().optional(),
   soloEliminados: z.preprocess((val) => val === "true" || val === true, z.boolean()).optional(),
+  soloExternos: z.preprocess((val) => val === "true" || val === true, z.boolean()).optional(),
 });
 
 export const getInspectoresQuerySchema = z.object({

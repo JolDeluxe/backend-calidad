@@ -154,6 +154,7 @@ export class InspeccionesController {
         fechaDesde: q.fechaDesde || undefined,
         fechaHasta: q.fechaHasta || undefined,
         soloEliminados: q.soloEliminados === true,
+        soloExternos: q.soloExternos === true,
       };
     }
 
@@ -213,6 +214,7 @@ export class InspeccionesController {
       fechaDesde: q.fechaDesde || undefined,
       fechaHasta: q.fechaHasta || undefined,
       soloEliminados: q.soloEliminados === true,
+      soloExternos: q.soloExternos === true,
     };
   }
 
