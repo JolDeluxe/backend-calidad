@@ -69,4 +69,5 @@ export const sincronizarArchivosEstadoQuerySchema = z.object({
   desde: z
     .string()
     .refine((v) => !Number.isNaN(Date.parse(v)), "desde debe ser una fecha ISO válida"),
+  ejecucionId: z.string().trim().min(1).max(128).optional(),
 });

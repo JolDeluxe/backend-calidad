@@ -81,8 +81,11 @@ export class KpisController {
     next: NextFunction
   ): Promise<void> {
     try {
-      const q = req.query as unknown as { desde: string };
-      const data = await kpisService.obtenerEstadoSincronizacionArchivos(q.desde);
+      const q = req.query as unknown as { desde: string; ejecucionId?: string };
+      const data = await kpisService.obtenerEstadoSincronizacionArchivos(
+        q.desde,
+        q.ejecucionId
+      );
       sendSuccess(res, data);
     } catch (error) {
       next(error);

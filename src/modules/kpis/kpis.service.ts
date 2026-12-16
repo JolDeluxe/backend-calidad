@@ -146,7 +146,61 @@ function normalizarLineaProd(txt: string | null | undefined): string | null {
   return null;
 }
 
+export type ResultadoEstadoSync =
+  | "EN_CURSO"
+  | "EXITOSO"
+  | "CON_ERRORES"
+  | "DESCONOCIDO";
+
+export interface EstadoSincronizacionArchivosResponse {
+  enCurso: boolean;
+  procesoActivo: boolean;
+  finalizado: boolean;
+  resultadoEstado: ResultadoEstadoSync;
+  ejecucionId: string | null;
+  completados: number;
+  total: number;
+  porcentaje: number;
+  resumen: {
+    totalInsertados: number;
+    totalActualizados: number;
+    cambiosArchivos: Array<{
+      archivo: string;
+      insertados: number;
+      actualizados: number;
+    }>;
+  };
+  detalle: {
+    legacyCompletados: number;
+    legacyTotal: number;
+    adorno: "PENDIENTE" | "EN_PROCESO" | "EXITOSO" | "FALLIDO";
+  };
+  errores: string[];
+}
+
+interface RegistroEjecucionSync {
+  ejecucionId: string;
+  desde: Date;
+  hasta: Date | null;
+  archivosLegacy: string[];
+  completadaEnFondo: boolean;
+  errorFondo: string | null;
+  snapshotFinal: EstadoSincronizacionArchivosResponse | null;
+}
+
 export class KpisService {
+  private readonly ejecucionesSync = new Map<string, RegistroEjecucionSync>();
+  private ejecucionActivaId: string | null = null;
+
+  private limpiarEjecucionesAntiguas(): void {
+    if (this.ejecucionesSync.size <= 30) return;
+    const limite = Date.now() - 60 * 60 * 1000;
+    for (const [id, reg] of this.ejecucionesSync.entries()) {
+      if (id !== this.ejecucionActivaId && reg.desde.getTime() < limite) {
+        this.ejecucionesSync.delete(id);
+      }
+    }
+  }
   async obtenerKpisSemana(params: {
     anioIso?: number;
     semanaIso?: number;
@@ -860,21 +914,73 @@ export class KpisService {
   }
 
   async iniciarSincronizacionArchivos() {
+    this.limpiarEjecucionesAntiguas();
     const startedAt = new Date(Date.now() - 1000);
     const archivosLegacy = this.obtenerArchivosLegacyActivos();
 
     if (archivosLegacy.length === 0) {
+      const ahora = new Date();
+      const lockAdorno = await prisma.bloqueoSincronizacionLegacy.findUnique({
+        where: { archivo: GLOBAL_ADORNO_LOCK_KEY },
+        select: { expiraEn: true },
+      });
+      const adornoYaActivo =
+        Boolean(lockAdorno?.expiraEn && lockAdorno.expiraEn > ahora) ||
+        adornoSyncSchedulerService.getStatus().isRunningInMemory;
+
+      if (adornoYaActivo) {
+        const regActivo = this.ejecucionActivaId
+          ? this.ejecucionesSync.get(this.ejecucionActivaId)
+          : undefined;
+        return {
+          desde: (regActivo?.desde ?? startedAt).toISOString(),
+          ejecucionId:
+            regActivo?.ejecucionId ??
+            adornoSyncSchedulerService.getStatus().currentCycleId ??
+            null,
+          yaEnCurso: true,
+          skipReason: "ADORNO_ALREADY_RUNNING",
+          totalFuentes: 1,
+          archivosLegacy: [] as string[],
+          legacyAccepted: false,
+        };
+      }
+
       // Si ya no hay departamentos en modo Legacy TXT, omitir Legacy y sincronizar únicamente Adorno
+      const ejecucionId = crypto.randomUUID();
+      const reg: RegistroEjecucionSync = {
+        ejecucionId,
+        desde: startedAt,
+        hasta: null,
+        archivosLegacy: [],
+        completadaEnFondo: false,
+        errorFondo: null,
+        snapshotFinal: null,
+      };
+      this.ejecucionesSync.set(ejecucionId, reg);
+      this.ejecucionActivaId = ejecucionId;
+
       void (async () => {
         try {
           await adornoSyncSchedulerService.runCycle("WAIT_AFTER_LEGACY");
         } catch (err) {
           console.error("Error al sincronizar Adorno:", err);
+          reg.errorFondo =
+            err instanceof Error ? err.message : "Error al sincronizar Adorno";
+        } finally {
+          reg.hasta = new Date();
+          reg.completadaEnFondo = true;
+          if (this.ejecucionActivaId === ejecucionId) {
+            this.ejecucionActivaId = null;
+          }
         }
       })();
 
       return {
         desde: startedAt.toISOString(),
+        ejecucionId,
+        yaEnCurso: false,
+        skipReason: null,
         totalFuentes: 1,
         archivosLegacy: [] as string[],
         legacyAccepted: false,
@@ -883,41 +989,92 @@ export class KpisService {
 
     const legacyTicket = await legacySyncSchedulerService.startAsyncManualRun();
 
+    if (!legacyTicket.accepted) {
+      const regActivo = this.ejecucionActivaId
+        ? this.ejecucionesSync.get(this.ejecucionActivaId)
+        : undefined;
+      return {
+        desde: (regActivo?.desde ?? startedAt).toISOString(),
+        ejecucionId:
+          regActivo?.ejecucionId ??
+          legacySyncSchedulerService.getStatus().currentCycleId ??
+          legacyTicket.cycleId,
+        yaEnCurso: true,
+        skipReason: legacyTicket.skipReason ?? "ALREADY_RUNNING",
+        totalFuentes: archivosLegacy.length + 1,
+        archivosLegacy,
+        legacyAccepted: false,
+      };
+    }
+
+    // Identificador unificado estable para toda la operación Legacy -> Adorno -> Finalización
+    const ejecucionId = legacyTicket.cycleId;
+    const desdeEjecucion = new Date(legacyTicket.startedAt.getTime() - 1000);
+    const reg: RegistroEjecucionSync = {
+      ejecucionId,
+      desde: desdeEjecucion,
+      hasta: null,
+      archivosLegacy,
+      completadaEnFondo: false,
+      errorFondo: null,
+      snapshotFinal: null,
+    };
+    this.ejecucionesSync.set(ejecucionId, reg);
+    this.ejecucionActivaId = ejecucionId;
+
     // Encadenar Df_Ado.txt inmediatamente al terminar la sincronización Legacy
     void (async () => {
       try {
-        if (legacyTicket.accepted && legacyTicket.completionPromise) {
+        if (legacyTicket.completionPromise) {
           await legacyTicket.completionPromise;
-        } else {
-          const deadline = Date.now() + 5 * 60 * 1000;
-          while (Date.now() < deadline) {
-            const legacyActivo = await adornoSyncSchedulerService.isLegacySyncActive();
-            if (!legacyActivo) break;
-            await new Promise((resolve) => setTimeout(resolve, 1000));
-          }
         }
         await adornoSyncSchedulerService.runCycle("WAIT_AFTER_LEGACY");
       } catch (err) {
         console.error("Error al encadenar sincronización de Adorno:", err);
+        reg.errorFondo =
+          err instanceof Error ? err.message : "Error al encadenar sincronización de Adorno";
+      } finally {
+        reg.hasta = new Date();
+        reg.completadaEnFondo = true;
+        if (this.ejecucionActivaId === ejecucionId) {
+          this.ejecucionActivaId = null;
+        }
       }
     })();
 
     return {
-      desde: startedAt.toISOString(),
+      desde: desdeEjecucion.toISOString(),
+      ejecucionId,
+      yaEnCurso: false,
+      skipReason: null,
       totalFuentes: archivosLegacy.length + 1,
       archivosLegacy,
-      legacyAccepted: legacyTicket.accepted,
+      legacyAccepted: true,
     };
   }
 
-  async obtenerEstadoSincronizacionArchivos(desdeIso: string) {
-    const desde = new Date(desdeIso);
-    const archivosLegacy = this.obtenerArchivosLegacyActivos();
+  async obtenerEstadoSincronizacionArchivos(
+    desdeIso: string,
+    ejecucionId?: string
+  ): Promise<EstadoSincronizacionArchivosResponse> {
+    const reg = ejecucionId ? this.ejecucionesSync.get(ejecucionId) : undefined;
+    if (reg?.snapshotFinal) {
+      return reg.snapshotFinal;
+    }
+
+    const desde = reg?.desde ?? new Date(desdeIso);
+    const hasta = reg?.hasta ?? null;
+    const archivosLegacy = reg?.archivosLegacy ?? this.obtenerArchivosLegacyActivos();
     const ahora = new Date();
 
     const [legacyRows, legacyActivo, lockAdorno] = await Promise.all([
       prisma.controlSincronizacionLegacy.findMany({
-        where: { iniciadoEn: { gte: desde } },
+        where: {
+          iniciadoEn: {
+            gte: desde,
+            ...(hasta ? { lte: hasta } : {}),
+          },
+        },
         orderBy: { id: "desc" },
         select: {
           archivo: true,
@@ -966,6 +1123,9 @@ export class KpisService {
     }
 
     const errores: string[] = [];
+    if (reg?.errorFondo) {
+      errores.push(reg.errorFondo);
+    }
     const cambiosArchivos: Array<{
       archivo: string;
       insertados: number;
@@ -990,6 +1150,8 @@ export class KpisService {
         }
         if (info.estado === "FALLIDO" && info.error) {
           errores.push(`${archivo}: ${info.error}`);
+        } else if (info.estado === "FALLIDO") {
+          errores.push(`${archivo}: Sincronización fallida`);
         }
       }
     }
@@ -1011,8 +1173,8 @@ export class KpisService {
         });
       }
     }
-    if (adornoInfo?.estado === "FALLIDO" && adornoInfo.error) {
-      errores.push(`Df_Ado.txt: ${adornoInfo.error}`);
+    if (adornoInfo?.estado === "FALLIDO") {
+      errores.push(adornoInfo.error ? `Df_Ado.txt: ${adornoInfo.error}` : "Df_Ado.txt: Sincronización fallida");
     }
 
     const adornoDone = estadoAdorno === "EXITOSO" || estadoAdorno === "FALLIDO" ? 1 : 0;
@@ -1021,18 +1183,37 @@ export class KpisService {
     const porcentaje =
       total > 0 ? Math.min(100, Math.round((completados / total) * 100)) : 100;
 
-    const enCurso =
+    const procesoActivo =
       legacyActivo ||
       adornoActivo ||
       estadoAdorno === "EN_PROCESO" ||
-      completados < total;
+      Boolean(reg && !reg.completadaEnFondo);
 
-    return {
-      enCurso,
-      finalizado: !enCurso && completados >= total,
+    // Si la ejecución no está registrada localmente (ej. cron externo o reinicio) y ya no hay proceso activo
+    // sin haber completado todos los archivos visibles desde `desde`, el resultado es DESCONOCIDO.
+    const resultadoDesconocidoExterno = !reg && !procesoActivo && completados < total;
+    const finalizado =
+      (!procesoActivo && completados >= total) ||
+      Boolean(reg?.completadaEnFondo && !procesoActivo) ||
+      resultadoDesconocidoExterno;
+
+    const resultadoEstado: ResultadoEstadoSync = !finalizado
+      ? "EN_CURSO"
+      : errores.length > 0
+        ? "CON_ERRORES"
+        : completados >= total
+          ? "EXITOSO"
+          : "DESCONOCIDO";
+
+    const respuesta: EstadoSincronizacionArchivosResponse = {
+      enCurso: !finalizado,
+      procesoActivo,
+      finalizado,
+      resultadoEstado,
+      ejecucionId: ejecucionId ?? null,
       completados,
       total,
-      porcentaje,
+      porcentaje: finalizado && resultadoEstado !== "EN_CURSO" ? 100 : porcentaje,
       resumen: {
         totalInsertados,
         totalActualizados,
@@ -1045,6 +1226,12 @@ export class KpisService {
       },
       errores,
     };
+
+    if (reg && finalizado) {
+      reg.snapshotFinal = respuesta;
+    }
+
+    return respuesta;
   }
 }
 
