@@ -3,6 +3,8 @@ import { authenticate, requirePermission, requireRole } from "../../middlewares/
 import { validate } from "../../middlewares/validate";
 import { kpisController } from "./kpis.controller";
 import {
+  analisisModelosDetalleQuerySchema,
+  analisisModelosQuerySchema,
   calidadCscQuerySchema,
   guardarCalidadCscBodySchema,
   kpisSemanaQuerySchema,
@@ -46,6 +48,20 @@ router.get(
   requirePermission("reportes.consultar"),
   validate({ query: sincronizarArchivosEstadoQuerySchema }),
   (req, res, next) => kpisController.getEstadoSincronizacionArchivos(req, res, next)
+);
+
+router.get(
+  "/analisis-modelos",
+  requirePermission("reportes.consultar"),
+  validate({ query: analisisModelosQuerySchema }),
+  (req, res, next) => kpisController.getAnalisisModelos(req, res, next)
+);
+
+router.get(
+  "/analisis-modelos/detalle",
+  requirePermission("reportes.consultar"),
+  validate({ query: analisisModelosDetalleQuerySchema }),
+  (req, res, next) => kpisController.getAnalisisModelosDetalle(req, res, next)
 );
 
 export const kpisRouter = router;

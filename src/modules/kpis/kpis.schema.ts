@@ -71,3 +71,78 @@ export const sincronizarArchivosEstadoQuerySchema = z.object({
     .refine((v) => !Number.isNaN(Date.parse(v)), "desde debe ser una fecha ISO válida"),
   ejecucionId: z.string().trim().min(1).max(128).optional(),
 });
+
+const ambitoAnalisisSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^(GENERAL|DEPTO:\d+(?::(?:GENERAL|L\d+))?|GRP:[A-Z0-9_]+)$/i,
+    "Formato inválido para ambito (use GENERAL, DEPTO:<id>, DEPTO:<id>:L<n> o GRP:<clave>)"
+  )
+  .default("GENERAL");
+
+const booleanQueryOptional = (defaultValue: boolean) =>
+  z.preprocess((val) => {
+    if (val === undefined || val === null || val === "") return defaultValue;
+    if (typeof val === "boolean") return val;
+    if (typeof val === "string") return val.toLowerCase() === "true";
+    return defaultValue;
+  }, z.boolean());
+
+const booleanQueryTriState = z.preprocess((val) => {
+  if (val === undefined || val === null || val === "") return undefined;
+  if (typeof val === "boolean") return val;
+  if (typeof val === "string") {
+    if (val.toLowerCase() === "true") return true;
+    if (val.toLowerCase() === "false") return false;
+  }
+  return undefined;
+}, z.boolean().optional());
+
+export const analisisModelosQuerySchema = z.object({
+  anioIso: z.coerce
+    .number({ invalid_type_error: "anioIso debe ser numérico" })
+    .int()
+    .min(2020, "anioIso mínimo permitido: 2020")
+    .max(2100, "anioIso máximo permitido: 2100")
+    .optional(),
+  semanaIso: z.coerce
+    .number({ invalid_type_error: "semanaIso debe ser numérico" })
+    .int()
+    .min(1, "semanaIso debe estar entre 1 y 53")
+    .max(53, "semanaIso debe estar entre 1 y 53")
+    .optional(),
+  ambito: ambitoAnalisisSchema,
+  incluirConcentradoSinLote: booleanQueryOptional(true),
+  modo: z.enum(["completo", "resumen"]).default("completo"),
+});
+
+export type AnalisisModelosQuery = z.infer<typeof analisisModelosQuerySchema>;
+
+export const analisisModelosDetalleQuerySchema = z.object({
+  anioIso: z.coerce
+    .number({ invalid_type_error: "anioIso debe ser numérico" })
+    .int()
+    .min(2020, "anioIso mínimo permitido: 2020")
+    .max(2100, "anioIso máximo permitido: 2100")
+    .optional(),
+  semanaIso: z.coerce
+    .number({ invalid_type_error: "semanaIso debe ser numérico" })
+    .int()
+    .min(1, "semanaIso debe estar entre 1 y 53")
+    .max(53, "semanaIso debe estar entre 1 y 53")
+    .optional(),
+  ambito: ambitoAnalisisSchema,
+  defectoId: z.coerce
+    .number({ invalid_type_error: "defectoId debe ser numérico" })
+    .int()
+    .positive()
+    .optional(),
+  modelo: z.string().trim().min(1).max(60).optional(),
+  soloConcentradoSinLote: booleanQueryTriState,
+  incluirConcentradoSinLote: booleanQueryOptional(true),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+export type AnalisisModelosDetalleQuery = z.infer<typeof analisisModelosDetalleQuerySchema>;

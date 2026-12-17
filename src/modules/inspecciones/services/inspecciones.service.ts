@@ -290,6 +290,10 @@ export class InspeccionesService {
           inspeccion: {
             select: {
               departamentoAuditoriaId: true,
+              modeloTexto: true,
+              lote: {
+                select: { modelo: true, descripcion: true },
+              },
               departamentoAuditoria: {
                 select: { id: true, nombre: true },
               },
@@ -472,6 +476,102 @@ export class InspeccionesService {
       topSemanal["BOTA"] = [];
     }
 
+    // 4. Top 10 combinaciones Modelo × Departamento responsable (ordenadas por pares DESC)
+    const DESCRIPCIONES_NO_CONFIABLES = new Set([
+      "",
+      "NA",
+      "N/A",
+      "SIN DESCRIPCION",
+      "SIN DESCRIPCIÓN",
+      "-",
+      "NINGUNA",
+    ]);
+
+    const limpiarDescModelo = (raw?: string | null): string | null => {
+      const txt = (raw || "").trim();
+      if (!txt || DESCRIPCIONES_NO_CONFIABLES.has(txt.toUpperCase())) return null;
+      return txt;
+    };
+
+    type ModeloDeptoAcc = {
+      modelo: string;
+      descripcion: string | null;
+      departamentoId: number;
+      departamentoNombre: string;
+      pares: number;
+      incidencias: number;
+    };
+
+    const mapaModelosGlobal = new Map<string, ModeloDeptoAcc>();
+    const mapaModelosPorDepto = new Map<number, Map<string, ModeloDeptoAcc>>();
+
+    for (const d of detalles) {
+      const deptoId = d.defDeptoId || d.departamentoResponsable?.id;
+      if (!deptoId) continue;
+
+      const deptoNombre =
+        d.departamentoResponsable?.nombre?.trim() ||
+        deptoNombresMap.get(deptoId) ||
+        `Depto ${deptoId}`;
+
+      const modeloRaw =
+        (d.inspeccion?.lote?.modelo || "").trim() ||
+        (d.inspeccion?.modeloTexto || "").trim();
+      const modeloNorm = modeloRaw ? modeloRaw.toUpperCase() : "SIN MODELO";
+      const descLimpia = limpiarDescModelo(d.inspeccion?.lote?.descripcion);
+      const pares = d.paresDefectuosos || 0;
+
+      // Clave compuesta Modelo × Departamento responsable (permite repetir modelo en distintos deptos)
+      const comboKey = `${modeloNorm}|${deptoId}`;
+      const accGlobal = mapaModelosGlobal.get(comboKey) || {
+        modelo: modeloNorm,
+        descripcion: descLimpia,
+        departamentoId: deptoId,
+        departamentoNombre: deptoNombre,
+        pares: 0,
+        incidencias: 0,
+      };
+      accGlobal.pares += pares;
+      accGlobal.incidencias += 1;
+      if (!accGlobal.descripcion && descLimpia) accGlobal.descripcion = descLimpia;
+      mapaModelosGlobal.set(comboKey, accGlobal);
+
+      let mapaDepto = mapaModelosPorDepto.get(deptoId);
+      if (!mapaDepto) {
+        mapaDepto = new Map();
+        mapaModelosPorDepto.set(deptoId, mapaDepto);
+      }
+      const accDepto = mapaDepto.get(modeloNorm) || {
+        modelo: modeloNorm,
+        descripcion: descLimpia,
+        departamentoId: deptoId,
+        departamentoNombre: deptoNombre,
+        pares: 0,
+        incidencias: 0,
+      };
+      accDepto.pares += pares;
+      accDepto.incidencias += 1;
+      if (!accDepto.descripcion && descLimpia) accDepto.descripcion = descLimpia;
+      mapaDepto.set(modeloNorm, accDepto);
+    }
+
+    const ordenarTopModelos = (mapa: Map<string, ModeloDeptoAcc>) =>
+      Array.from(mapa.values())
+        .sort((a, b) => {
+          if (b.pares !== a.pares) return b.pares - a.pares;
+          if (b.incidencias !== a.incidencias) return b.incidencias - a.incidencias;
+          const cmpMod = a.modelo.localeCompare(b.modelo, "es");
+          if (cmpMod !== 0) return cmpMod;
+          return a.departamentoNombre.localeCompare(b.departamentoNombre, "es");
+        })
+        .slice(0, 10);
+
+    const topModelos = ordenarTopModelos(mapaModelosGlobal);
+    const topModelosPorDepto: Record<number, ModeloDeptoAcc[]> = {};
+    for (const [deptoId, mapaDepto] of mapaModelosPorDepto.entries()) {
+      topModelosPorDepto[deptoId] = ordenarTopModelos(mapaDepto);
+    }
+
     return {
       periodo,
       rango: {
@@ -486,6 +586,8 @@ export class InspeccionesService {
       totalParesCruzados,
       totalTiposCruzados: mapaDefectosCruzados.size,
       topSemanal,
+      topModelos,
+      topModelosPorDepto,
     };
   }
   async cancelarDetalleInspeccion(detalleId: number, params: EliminacionLogicaParams) {

@@ -1,6 +1,8 @@
 import type { Request, Response, NextFunction } from "express";
 import { sendSuccess } from "../../utils/response";
 import { kpisService } from "./kpis.service";
+import { kpisAnalisisModelosService } from "./kpis-analisis-modelos.service";
+import type { AnalisisModelosDetalleQuery, AnalisisModelosQuery } from "./kpis.schema";
 
 export class KpisController {
   async getResumenSemana(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -86,6 +88,42 @@ export class KpisController {
         q.desde,
         q.ejecucionId
       );
+      sendSuccess(res, data);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getAnalisisModelos(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const q = req.query as unknown as AnalisisModelosQuery;
+      const data = await kpisAnalisisModelosService.obtenerAnalisisModelos({
+        anioIso: q.anioIso,
+        semanaIso: q.semanaIso,
+        ambito: q.ambito,
+        incluirConcentradoSinLote: q.incluirConcentradoSinLote,
+        modo: q.modo,
+      });
+      sendSuccess(res, data);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getAnalisisModelosDetalle(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const q = req.query as unknown as AnalisisModelosDetalleQuery;
+      const data = await kpisAnalisisModelosService.obtenerDetalleIncidencias({
+        anioIso: q.anioIso,
+        semanaIso: q.semanaIso,
+        ambito: q.ambito,
+        defectoId: q.defectoId,
+        modelo: q.modelo,
+        soloConcentradoSinLote: q.soloConcentradoSinLote,
+        incluirConcentradoSinLote: q.incluirConcentradoSinLote,
+        page: q.page,
+        limit: q.limit,
+      });
       sendSuccess(res, data);
     } catch (error) {
       next(error);
