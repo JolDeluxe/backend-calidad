@@ -4,6 +4,7 @@ import { BadRequestError } from "../../utils/errors";
 import { resolverSemanaObjetivoJunta } from "../datos-g/services/datos-g-calendario.utils";
 import { resolverConfiguracionDepartamentosEnSemana } from "../datos-g/services/datos-g-config.utils";
 import { resolverAgrupacionesKpi } from "./kpis-agrupaciones.config";
+import { resolverPeriodoKpis, type PeriodoKpis } from "./kpis-periodo.utils";
 
 export const MODELO_SIN_DATO = "SIN MODELO";
 export const ETIQUETA_CONCENTRADO_SIN_LOTE = "Concentrado sin lote";
@@ -680,13 +681,19 @@ export class KpisAnalisisModelosService {
   }
 
   async obtenerAnalisisModelos(params: {
+    periodo?: PeriodoKpis;
     anioIso?: number;
     semanaIso?: number;
+    anio?: number;
+    mes?: number;
+    fechaDesde?: string;
+    fechaHasta?: string;
     ambito?: string;
     incluirConcentradoSinLote?: boolean;
     modo?: "completo" | "resumen";
   }): Promise<KpisAnalisisModelosResponse> {
-    const { objetivo } = resolverSemanaObjetivoJunta(params.anioIso, params.semanaIso);
+    const periodoResuelto = resolverPeriodoKpis(params);
+    const objetivo = periodoResuelto.semanaReferencia;
     const ambito = await this.resolverAmbito(params.ambito || "GENERAL", objetivo.yearWeek);
     const incluirConcentradoSinLote = params.incluirConcentradoSinLote !== false;
     const modo = params.modo || "completo";
@@ -748,8 +755,8 @@ export class KpisAnalisisModelosService {
           LEFT JOIN inspecciones_historicas_origen oho ON oho.id = d.historico_origen_id
           WHERE d.eliminado_en IS NULL
             AND c.eliminado_en IS NULL
-            AND c.fecha_inspeccion >= ${objetivo.inicioUtc}
-            AND c.fecha_inspeccion < ${objetivo.finUtc}
+            AND c.fecha_inspeccion >= ${periodoResuelto.inicioUtc}
+            AND c.fecha_inspeccion < ${periodoResuelto.finUtc}
             AND d.def_depto_id IN (${Prisma.join(ambito.deptoIds)})
         ) t
         GROUP BY
@@ -798,9 +805,9 @@ export class KpisAnalisisModelosService {
         semanaIso: objetivo.semanaIso,
         yearWeek: objetivo.yearWeek,
         codigo: objetivo.codigo,
-        fechaInicio: objetivo.fechaInicio,
-        fechaFin: objetivo.fechaFin,
-        label: objetivo.label,
+        fechaInicio: periodoResuelto.fechaInicio,
+        fechaFin: periodoResuelto.fechaFin,
+        label: periodoResuelto.label,
       },
       ambito: {
         clave: ambito.clave,
@@ -813,8 +820,13 @@ export class KpisAnalisisModelosService {
   }
 
   async obtenerDetalleIncidencias(params: {
+    periodo?: PeriodoKpis;
     anioIso?: number;
     semanaIso?: number;
+    anio?: number;
+    mes?: number;
+    fechaDesde?: string;
+    fechaHasta?: string;
     ambito?: string;
     defectoId?: number;
     modelo?: string;
@@ -823,7 +835,8 @@ export class KpisAnalisisModelosService {
     page?: number;
     limit?: number;
   }): Promise<KpisAnalisisDetalleResponse> {
-    const { objetivo } = resolverSemanaObjetivoJunta(params.anioIso, params.semanaIso);
+    const periodoResuelto = resolverPeriodoKpis(params);
+    const objetivo = periodoResuelto.semanaReferencia;
     const ambito = await this.resolverAmbito(params.ambito || "GENERAL", objetivo.yearWeek);
 
     const incluirConcentradoSinLote = params.incluirConcentradoSinLote !== false;
@@ -843,9 +856,9 @@ export class KpisAnalisisModelosService {
           anioIso: objetivo.anioIso,
           semanaIso: objetivo.semanaIso,
           yearWeek: objetivo.yearWeek,
-          fechaInicio: objetivo.fechaInicio,
-          fechaFin: objetivo.fechaFin,
-          label: objetivo.label,
+          fechaInicio: periodoResuelto.fechaInicio,
+          fechaFin: periodoResuelto.fechaFin,
+          label: periodoResuelto.label,
         },
         ambito: {
           clave: ambito.clave,
@@ -943,8 +956,8 @@ export class KpisAnalisisModelosService {
       LEFT JOIN inspecciones_historicas_origen oho ON oho.id = d.historico_origen_id
       WHERE d.eliminado_en IS NULL
         AND c.eliminado_en IS NULL
-        AND c.fecha_inspeccion >= ${objetivo.inicioUtc}
-        AND c.fecha_inspeccion < ${objetivo.finUtc}
+        AND c.fecha_inspeccion >= ${periodoResuelto.inicioUtc}
+        AND c.fecha_inspeccion < ${periodoResuelto.finUtc}
         AND d.def_depto_id IN (${Prisma.join(ambito.deptoIds)})
     `;
 

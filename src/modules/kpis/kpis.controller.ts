@@ -8,14 +8,24 @@ export class KpisController {
   async getResumenSemana(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const q = req.query as unknown as {
+        periodo?: "semana" | "mes" | "rango";
         anioIso?: number;
         semanaIso?: number;
+        anio?: number;
+        mes?: number;
+        fechaDesde?: string;
+        fechaHasta?: string;
         departamentoId?: number;
         lineaId?: number;
       };
       const data = await kpisService.obtenerKpisSemana({
+        periodo: q.periodo,
         anioIso: q.anioIso,
         semanaIso: q.semanaIso,
+        anio: q.anio,
+        mes: q.mes,
+        fechaDesde: q.fechaDesde,
+        fechaHasta: q.fechaHasta,
         departamentoId: q.departamentoId,
         lineaId: q.lineaId,
       });
@@ -98,8 +108,13 @@ export class KpisController {
     try {
       const q = req.query as unknown as AnalisisModelosQuery;
       const data = await kpisAnalisisModelosService.obtenerAnalisisModelos({
+        periodo: q.periodo,
         anioIso: q.anioIso,
         semanaIso: q.semanaIso,
+        anio: q.anio,
+        mes: q.mes,
+        fechaDesde: q.fechaDesde,
+        fechaHasta: q.fechaHasta,
         ambito: q.ambito,
         incluirConcentradoSinLote: q.incluirConcentradoSinLote,
         modo: q.modo,
@@ -114,8 +129,13 @@ export class KpisController {
     try {
       const q = req.query as unknown as AnalisisModelosDetalleQuery;
       const data = await kpisAnalisisModelosService.obtenerDetalleIncidencias({
+        periodo: q.periodo,
         anioIso: q.anioIso,
         semanaIso: q.semanaIso,
+        anio: q.anio,
+        mes: q.mes,
+        fechaDesde: q.fechaDesde,
+        fechaHasta: q.fechaHasta,
         ambito: q.ambito,
         defectoId: q.defectoId,
         modelo: q.modelo,

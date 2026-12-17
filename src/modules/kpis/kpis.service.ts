@@ -9,6 +9,7 @@ import {
   resolverMetaGeneralEnSemana,
 } from "../datos-g/services/datos-g-config.utils";
 import { resolverAgrupacionesKpi } from "./kpis-agrupaciones.config";
+import { resolverPeriodoKpis, type PeriodoKpis } from "./kpis-periodo.utils";
 import {
   adornoSyncSchedulerService,
   GLOBAL_ADORNO_LOCK_KEY,
@@ -93,6 +94,16 @@ export interface KpiTopCorteAdornoItem {
 }
 
 export interface KpisReporteResponse {
+  periodo?: PeriodoKpis;
+  periodoDetalle?: {
+    periodo: PeriodoKpis;
+    anio?: number;
+    mes?: number;
+    fechaInicio: string;
+    fechaFin: string;
+    label: string;
+    labelCorto: string;
+  };
   semana: {
     anioIso: number;
     semanaIso: number;
@@ -208,22 +219,40 @@ export class KpisService {
     }
   }
   async obtenerKpisSemana(params: {
+    periodo?: PeriodoKpis;
     anioIso?: number;
     semanaIso?: number;
+    anio?: number;
+    mes?: number;
+    fechaDesde?: string;
+    fechaHasta?: string;
     departamentoId?: number;
     lineaId?: number;
   }): Promise<KpisReporteResponse> {
-    const { objetivo, enCursoPlanta } = resolverSemanaObjetivoJunta(
-      params.anioIso,
-      params.semanaIso
-    );
+    const periodoResuelto = resolverPeriodoKpis(params);
+    const objetivo = periodoResuelto.semanaReferencia;
+    const enCursoPlanta = periodoResuelto.enCursoPlanta;
 
-    const ventanaTendencia = Array.from({ length: 10 }, (_, idx) =>
-      desplazarSemanaOperativa(objetivo.anioIso, objetivo.semanaIso, idx - 9)
+    const ventanaTendencia =
+      periodoResuelto.periodo === "semana"
+        ? Array.from({ length: 10 }, (_, idx) =>
+            desplazarSemanaOperativa(objetivo.anioIso, objetivo.semanaIso, idx - 9)
+          )
+        : periodoResuelto.semanasSolapadas.length > 0
+          ? periodoResuelto.semanasSolapadas.map((s) => s.info)
+          : [objetivo];
+    const yearWeeksConsulta = Array.from(
+      new Set([
+        ...ventanaTendencia.map((s) => s.yearWeek),
+        ...periodoResuelto.semanasSolapadas.map((s) => s.yearWeek),
+      ])
     );
     const inicioVentana = ventanaTendencia[0]!.inicioUtc;
-    const inicioAnio = validarYObtenerSemanaOperativa(objetivo.anioIso, 1).inicioUtc;
-    const finObjetivo = objetivo.finUtc;
+    const inicioAnio = validarYObtenerSemanaOperativa(
+      periodoResuelto.anioReferencia,
+      1
+    ).inicioUtc;
+    const finObjetivo = periodoResuelto.finUtc;
 
     const [
       configs,
@@ -245,7 +274,7 @@ export class KpisService {
       }),
       prisma.produccionSemanalDepartamento.findMany({
         where: {
-          yearWeek: { in: ventanaTendencia.map((s) => s.yearWeek) },
+          yearWeek: { in: yearWeeksConsulta },
         },
         select: {
           yearWeek: true,
@@ -256,7 +285,7 @@ export class KpisService {
       }),
       prisma.calidadCscSemanal.findMany({
         where: {
-          yearWeek: { in: ventanaTendencia.map((s) => s.yearWeek) },
+          yearWeek: { in: yearWeeksConsulta },
         },
         select: {
           yearWeek: true,
@@ -307,8 +336,8 @@ export class KpisService {
           LEFT JOIN inspecciones_historicas_origen oho ON oho.id = d.historico_origen_id
           WHERE d.eliminado_en IS NULL
             AND c.eliminado_en IS NULL
-            AND c.fecha_inspeccion >= ${objetivo.inicioUtc}
-            AND c.fecha_inspeccion < ${finObjetivo}
+            AND c.fecha_inspeccion >= ${periodoResuelto.inicioUtc}
+            AND c.fecha_inspeccion < ${periodoResuelto.finUtc}
         ) t
         GROUP BY t.defDeptoId, t.audDeptoId, t.defectoId, t.lineaTexto
       `,
@@ -554,16 +583,21 @@ export class KpisService {
           (entry.desglosePorArea[areaNombre] || 0) + pares;
       }
 
-      let produccionLograda = 0;
-      for (const depId of opts.departamentoIds) {
-        produccionLograda += prodPorSemDepto.get(`${objetivo.yearWeek}:${depId}`)?.prod || 0;
+      let produccionFloat = 0;
+      let devolucionesFloat = 0;
+      for (const semSol of periodoResuelto.semanasSolapadas) {
+        for (const depId of opts.departamentoIds) {
+          const reg = prodPorSemDepto.get(`${semSol.yearWeek}:${depId}`);
+          if (!reg) continue;
+          produccionFloat += reg.prod * semSol.factor;
+          if (!opts.esAgrupacion && !opts.esAcabadoPorLinea && opts.departamentoId === depId) {
+            devolucionesFloat += reg.dev * semSol.factor;
+          }
+        }
       }
-      const regProdObj =
-        !opts.esAgrupacion && opts.departamentoId !== null
-          ? prodPorSemDepto.get(`${objetivo.yearWeek}:${opts.departamentoId}`)
-          : undefined;
+      const produccionLograda = Math.round(produccionFloat);
       const devoluciones =
-        opts.esAgrupacion || opts.esAcabadoPorLinea ? 0 : regProdObj?.dev || 0;
+        opts.esAgrupacion || opts.esAcabadoPorLinea ? 0 : Math.round(devolucionesFloat);
       const indiceDefectosPct =
         opts.mostrarIndiceDefectos !== false && produccionLograda > 0
           ? Number(((defectosTotales / produccionLograda) * 100).toFixed(2))
@@ -828,6 +862,30 @@ export class KpisService {
     const puntoActualPlanta =
       tendenciaGeneralPlanta[tendenciaGeneralPlanta.length - 1];
 
+    let defectosResumenPlanta = puntoActualPlanta?.defectos || 0;
+    let produccionResumenPlanta = puntoActualPlanta?.produccion || 0;
+    let indiceResumenPlanta = puntoActualPlanta?.porcentaje || 0;
+
+    if (periodoResuelto.periodo !== "semana") {
+      defectosResumenPlanta = semanaAggRows.reduce((acc, r) => {
+        if (!idsIncluidos.has(r.defDeptoId)) return acc;
+        return acc + (Number(r.totalPares) || 0);
+      }, 0);
+
+      let prodPlantaFloat = 0;
+      for (const semSol of periodoResuelto.semanasSolapadas) {
+        for (const dId of idsIncluidos) {
+          prodPlantaFloat +=
+            (prodPorSemDepto.get(`${semSol.yearWeek}:${dId}`)?.prod || 0) * semSol.factor;
+        }
+      }
+      produccionResumenPlanta = Math.round(prodPlantaFloat);
+      indiceResumenPlanta =
+        produccionResumenPlanta > 0
+          ? Number(((defectosResumenPlanta / produccionResumenPlanta) * 100).toFixed(2))
+          : 0;
+    }
+
     // Top 10 Defectos de CORTE - ADORNO (semana objetivo, departamentos incluidos en planta)
     const topCorteAdornoMap = new Map<
       string,
@@ -876,14 +934,24 @@ export class KpisService {
       });
 
     return {
+      periodo: periodoResuelto.periodo,
+      periodoDetalle: {
+        periodo: periodoResuelto.periodo,
+        anio: periodoResuelto.anio,
+        mes: periodoResuelto.mes,
+        fechaInicio: periodoResuelto.fechaInicio,
+        fechaFin: periodoResuelto.fechaFin,
+        label: periodoResuelto.label,
+        labelCorto: periodoResuelto.labelCorto,
+      },
       semana: {
         anioIso: objetivo.anioIso,
         semanaIso: objetivo.semanaIso,
         yearWeek: objetivo.yearWeek,
         codigo: objetivo.codigo,
-        fechaInicio: objetivo.fechaInicio,
-        fechaFin: objetivo.fechaFin,
-        label: objetivo.label,
+        fechaInicio: periodoResuelto.fechaInicio,
+        fechaFin: periodoResuelto.fechaFin,
+        label: periodoResuelto.label,
       },
       ultimaConcluida: {
         anioIso: enCursoPlanta.anioIso,
@@ -901,9 +969,9 @@ export class KpisService {
         nombre: c.nombre,
       })),
       resumenPlanta: {
-        defectosTotales: puntoActualPlanta?.defectos || 0,
-        produccionTotal: puntoActualPlanta?.produccion || 0,
-        indiceGeneralPct: puntoActualPlanta?.porcentaje || 0,
+        defectosTotales: defectosResumenPlanta,
+        produccionTotal: produccionResumenPlanta,
+        indiceGeneralPct: indiceResumenPlanta,
         metaGeneralPct,
       },
       tendenciaGeneralPlanta,

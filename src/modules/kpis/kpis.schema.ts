@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-export const kpisSemanaQuerySchema = z.object({
+const periodoQueryFields = {
+  periodo: z.enum(["semana", "mes", "rango"]).default("semana"),
   anioIso: z.coerce
     .number({ invalid_type_error: "anioIso debe ser numérico" })
     .int()
@@ -13,6 +14,32 @@ export const kpisSemanaQuerySchema = z.object({
     .min(1, "semanaIso debe estar entre 1 y 53")
     .max(53, "semanaIso debe estar entre 1 y 53")
     .optional(),
+  anio: z.coerce
+    .number({ invalid_type_error: "anio debe ser numérico" })
+    .int()
+    .min(2020, "anio mínimo permitido: 2020")
+    .max(2100, "anio máximo permitido: 2100")
+    .optional(),
+  mes: z.coerce
+    .number({ invalid_type_error: "mes debe ser numérico" })
+    .int()
+    .min(1, "mes debe estar entre 1 y 12")
+    .max(12, "mes debe estar entre 1 y 12")
+    .optional(),
+  fechaDesde: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "fechaDesde debe tener formato AAAA-MM-DD")
+    .optional(),
+  fechaHasta: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "fechaHasta debe tener formato AAAA-MM-DD")
+    .optional(),
+};
+
+export const kpisSemanaQuerySchema = z.object({
+  ...periodoQueryFields,
   departamentoId: z.coerce
     .number({ invalid_type_error: "departamentoId debe ser numérico" })
     .int()
@@ -100,18 +127,7 @@ const booleanQueryTriState = z.preprocess((val) => {
 }, z.boolean().optional());
 
 export const analisisModelosQuerySchema = z.object({
-  anioIso: z.coerce
-    .number({ invalid_type_error: "anioIso debe ser numérico" })
-    .int()
-    .min(2020, "anioIso mínimo permitido: 2020")
-    .max(2100, "anioIso máximo permitido: 2100")
-    .optional(),
-  semanaIso: z.coerce
-    .number({ invalid_type_error: "semanaIso debe ser numérico" })
-    .int()
-    .min(1, "semanaIso debe estar entre 1 y 53")
-    .max(53, "semanaIso debe estar entre 1 y 53")
-    .optional(),
+  ...periodoQueryFields,
   ambito: ambitoAnalisisSchema,
   incluirConcentradoSinLote: booleanQueryOptional(true),
   modo: z.enum(["completo", "resumen"]).default("completo"),
@@ -120,18 +136,7 @@ export const analisisModelosQuerySchema = z.object({
 export type AnalisisModelosQuery = z.infer<typeof analisisModelosQuerySchema>;
 
 export const analisisModelosDetalleQuerySchema = z.object({
-  anioIso: z.coerce
-    .number({ invalid_type_error: "anioIso debe ser numérico" })
-    .int()
-    .min(2020, "anioIso mínimo permitido: 2020")
-    .max(2100, "anioIso máximo permitido: 2100")
-    .optional(),
-  semanaIso: z.coerce
-    .number({ invalid_type_error: "semanaIso debe ser numérico" })
-    .int()
-    .min(1, "semanaIso debe estar entre 1 y 53")
-    .max(53, "semanaIso debe estar entre 1 y 53")
-    .optional(),
+  ...periodoQueryFields,
   ambito: ambitoAnalisisSchema,
   defectoId: z.coerce
     .number({ invalid_type_error: "defectoId debe ser numérico" })
