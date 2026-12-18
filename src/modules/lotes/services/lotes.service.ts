@@ -47,16 +47,18 @@ export class LotesService {
    *    - Si el lote existe en la base de datos pero está INACTIVO, lo informa con error explícito.
    *    - Si no existe ningún registro, arroja NotFoundError.
    */
-  async getByCodigoLote(codigoLote: string, lista?: string) {
+  async getByCodigoLote(codigoLote: string, lista?: string, lineaId?: number) {
     const normalizado = codigoLote.trim();
     if (!normalizado) {
       throw new BadRequestError("El código de lote es obligatorio");
     }
+    const filtroLinea = lineaId ? { lineaId } : {};
 
     // 1. Escaneo de código de barras canónico [L]listaLote o coincidencia directa con listaLote
     if (normalizado.startsWith("[L]") || normalizado.length > 10) {
       const lotePorListaLote = await prisma.produccionLote.findFirst({
         where: {
+          ...filtroLinea,
           OR: [
             { listaLote: normalizado },
             { listaLote: `[L]${normalizado.replace(/^\[L\]/i, "")}` },
@@ -81,6 +83,7 @@ export class LotesService {
       const listaNorm = lista.trim();
       const loteExacto = await prisma.produccionLote.findFirst({
         where: {
+          ...filtroLinea,
           lote: normalizado,
           lista: listaNorm,
           eliminadoEn: null,
@@ -105,6 +108,7 @@ export class LotesService {
     // 3. Consulta únicamente por número de Lote
     const registros = await prisma.produccionLote.findMany({
       where: {
+        ...filtroLinea,
         OR: [
           { lote: normalizado },
           { listaLote: normalizado },

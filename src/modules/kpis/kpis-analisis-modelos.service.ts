@@ -5,6 +5,7 @@ import { resolverSemanaObjetivoJunta } from "../datos-g/services/datos-g-calenda
 import { resolverConfiguracionDepartamentosEnSemana } from "../datos-g/services/datos-g-config.utils";
 import { resolverAgrupacionesKpi } from "./kpis-agrupaciones.config";
 import { resolverPeriodoKpis, type PeriodoKpis } from "./kpis-periodo.utils";
+import { esLineaBota, resolverLineaActiva } from "../../utils/lineas.utils";
 
 export const MODELO_SIN_DATO = "SIN MODELO";
 export const ETIQUETA_CONCENTRADO_SIN_LOTE = "Concentrado sin lote";
@@ -582,9 +583,15 @@ interface RawDetalleRow {
 }
 
 export class KpisAnalisisModelosService {
-  private async resolverAmbito(ambitoRaw: string, yearWeek: number): Promise<AmbitoResuelto> {
+  private async resolverAmbito(
+    ambitoRaw: string,
+    yearWeek: number,
+    lineaId?: number
+  ): Promise<AmbitoResuelto> {
+    const lineaActiva = await resolverLineaActiva(lineaId);
+    const esBota = esLineaBota(lineaActiva.codigo);
     const [configs, deptosCatalogoDb] = await Promise.all([
-      resolverConfiguracionDepartamentosEnSemana(yearWeek),
+      resolverConfiguracionDepartamentosEnSemana(yearWeek, lineaActiva.id),
       prisma.departamento.findMany({
         where: { estado: "ACTIVO", eliminadoEn: null },
         select: { id: true, codigo: true, nombre: true },
@@ -592,13 +599,13 @@ export class KpisAnalisisModelosService {
       }),
     ]);
 
-    const deptoAcabado = deptosCatalogoDb.find((d) =>
-      d.codigo.toUpperCase().includes("ACABADO")
-    );
+    const deptoAcabado = esBota
+      ? deptosCatalogoDb.find((d) => d.codigo.toUpperCase().includes("ACABADO"))
+      : undefined;
     const acabadoId = deptoAcabado?.id ?? -1;
-    const deptoAdorno = deptosCatalogoDb.find((d) =>
-      d.codigo.toUpperCase().includes("ADORNO")
-    );
+    const deptoAdorno = esBota
+      ? deptosCatalogoDb.find((d) => d.codigo.toUpperCase().includes("ADORNO"))
+      : undefined;
     const adornoId = deptoAdorno?.id ?? -1;
 
     const deptosReporte = configs.filter(
@@ -619,13 +626,15 @@ export class KpisAnalisisModelosService {
     }
 
     if (ambitoNorm.startsWith("GRP:")) {
-      const agrupaciones = resolverAgrupacionesKpi(
-        deptosReporte.map((c) => ({
-          id: c.departamentoId!,
-          codigo: c.codigo,
-          nombre: c.nombre,
-        }))
-      );
+      const agrupaciones = esBota
+        ? resolverAgrupacionesKpi(
+            deptosReporte.map((c) => ({
+              id: c.departamentoId!,
+              codigo: c.codigo,
+              nombre: c.nombre,
+            }))
+          )
+        : [];
       const agr = agrupaciones.find((a) => a.claveDeptoReporte === ambitoNorm);
       if (!agr) {
         throw new BadRequestError(`Agrupación KPI no encontrada o inactiva: ${ambitoRaw}`);
@@ -688,13 +697,18 @@ export class KpisAnalisisModelosService {
     mes?: number;
     fechaDesde?: string;
     fechaHasta?: string;
+    lineaId?: number;
     ambito?: string;
     incluirConcentradoSinLote?: boolean;
     modo?: "completo" | "resumen";
   }): Promise<KpisAnalisisModelosResponse> {
     const periodoResuelto = resolverPeriodoKpis(params);
     const objetivo = periodoResuelto.semanaReferencia;
-    const ambito = await this.resolverAmbito(params.ambito || "GENERAL", objetivo.yearWeek);
+    const ambito = await this.resolverAmbito(
+      params.ambito || "GENERAL",
+      objetivo.yearWeek,
+      params.lineaId
+    );
     const incluirConcentradoSinLote = params.incluirConcentradoSinLote !== false;
     const modo = params.modo || "completo";
 
@@ -827,6 +841,7 @@ export class KpisAnalisisModelosService {
     mes?: number;
     fechaDesde?: string;
     fechaHasta?: string;
+    lineaId?: number;
     ambito?: string;
     defectoId?: number;
     modelo?: string;
@@ -837,7 +852,11 @@ export class KpisAnalisisModelosService {
   }): Promise<KpisAnalisisDetalleResponse> {
     const periodoResuelto = resolverPeriodoKpis(params);
     const objetivo = periodoResuelto.semanaReferencia;
-    const ambito = await this.resolverAmbito(params.ambito || "GENERAL", objetivo.yearWeek);
+    const ambito = await this.resolverAmbito(
+      params.ambito || "GENERAL",
+      objetivo.yearWeek,
+      params.lineaId
+    );
 
     const incluirConcentradoSinLote = params.incluirConcentradoSinLote !== false;
     const soloConcentradoSinLote =

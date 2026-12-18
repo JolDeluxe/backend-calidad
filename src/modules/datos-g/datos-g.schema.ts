@@ -123,6 +123,7 @@ export const itemConfiguracionDeptoVigenciaSchema = z
   });
 
 export const guardarConfiguracionVigenciaBodySchema = z.object({
+  lineaId: z.coerce.number().int().positive().optional(),
   anioIsoVigencia: z.number().int().min(2020).max(2100),
   semanaIsoVigencia: z.literal(1, {
     errorMap: () => ({

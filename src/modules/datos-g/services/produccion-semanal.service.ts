@@ -1,4 +1,5 @@
 import { prisma } from "../../../config/database";
+import { resolverLineaActiva } from "../../../utils/lineas.utils";
 import {
   BadRequestError,
   ForbiddenError,
@@ -80,8 +81,15 @@ export class ProduccionSemanalService {
     const { objetivo } = resolverSemanaObjetivoJunta(params.anioIso, params.semanaIso);
     const { lineasDisponibles, lineaActiva } = await resolverLineaActivaDatosG(params.lineaId);
 
-    const [configs, produccionesDb, defectosGroup] = await Promise.all([
-      resolverConfiguracionDepartamentosEnSemana(objetivo.yearWeek, lineaActiva?.id),
+    const configs = await resolverConfiguracionDepartamentosEnSemana(
+      objetivo.yearWeek,
+      lineaActiva?.id
+    );
+    const deptoIdsLinea = configs
+      .map((c) => c.departamentoId)
+      .filter((id): id is number => id !== null);
+
+    const [produccionesDb, defectosGroup] = await Promise.all([
       prisma.produccionSemanalDepartamento.findMany({
         where: {
           anioIso: objetivo.anioIso,
@@ -92,20 +100,23 @@ export class ProduccionSemanalService {
           actualizador: { select: { nombre: true } },
         },
       }),
-      prisma.inspeccionDetalle.groupBy({
-        by: ["defDeptoId"],
-        where: {
-          eliminadoEn: null,
-          inspeccion: {
-            eliminadoEn: null,
-            fechaInspeccion: {
-              gte: objetivo.inicioUtc,
-              lt: objetivo.finUtc,
+      deptoIdsLinea.length > 0
+        ? prisma.inspeccionDetalle.groupBy({
+            by: ["defDeptoId"],
+            where: {
+              eliminadoEn: null,
+              defDeptoId: { in: deptoIdsLinea },
+              inspeccion: {
+                eliminadoEn: null,
+                fechaInspeccion: {
+                  gte: objetivo.inicioUtc,
+                  lt: objetivo.finUtc,
+                },
+              },
             },
-          },
-        },
-        _sum: { paresDefectuosos: true },
-      }),
+            _sum: { paresDefectuosos: true },
+          })
+        : Promise.resolve([]),
     ]);
 
     const prodMap = new Map(produccionesDb.map((p) => [p.claveDeptoReporte, p]));
@@ -324,8 +335,9 @@ export class ProduccionSemanalService {
 
     const [departamentosConfig, metaGeneralPct, historialVigencias] = await Promise.all([
       resolverConfiguracionDepartamentosEnSemana(objetivo.yearWeek, lineaActiva?.id),
-      resolverMetaGeneralEnSemana(objetivo.yearWeek),
+      resolverMetaGeneralEnSemana(objetivo.yearWeek, lineaActiva?.id),
       prisma.configuracionReporteDeptoVigencia.findMany({
+        where: lineaActiva ? { lineaId: lineaActiva.id } : undefined,
         take: 40,
         orderBy: [{ vigenteDesdeYearWeek: "desc" }, { fechaActualizacion: "desc" }],
         include: {
@@ -404,9 +416,13 @@ export class ProduccionSemanalService {
       clavesSet.add(c.claveDeptoReporte);
     }
 
+    const { lineaActiva } = await resolverLineaActivaDatosG(body.lineaId);
+    const lineaIdGuardar =
+      lineaActiva?.id ?? (await resolverLineaActiva(body.lineaId)).id;
+
     const [estadoPrevioEfectivo, metaGeneralPrevia] = await Promise.all([
-      resolverConfiguracionDepartamentosEnSemana(semanaVig.yearWeek),
-      resolverMetaGeneralEnSemana(semanaVig.yearWeek),
+      resolverConfiguracionDepartamentosEnSemana(semanaVig.yearWeek, lineaIdGuardar),
+      resolverMetaGeneralEnSemana(semanaVig.yearWeek, lineaIdGuardar),
     ]);
     const previoMap = new Map(estadoPrevioEfectivo.map((p) => [p.claveDeptoReporte, p]));
 
@@ -462,11 +478,13 @@ export class ProduccionSemanalService {
         const guardado = await tx.configuracionReporteDeptoVigencia.upsert({
           where: {
             unique_cfg_clave_vigencia: {
+              lineaId: lineaIdGuardar,
               claveDeptoReporte: item.claveDeptoReporte,
               vigenteDesdeYearWeek: semanaVig.yearWeek,
             },
           },
           create: {
+            lineaId: lineaIdGuardar,
             claveDeptoReporte: item.claveDeptoReporte,
             departamentoId: deptoId,
             departamentoCodigoExterno: codigoExt,
@@ -503,11 +521,13 @@ export class ProduccionSemanalService {
         const guardadoGeneral = await tx.configuracionReporteDeptoVigencia.upsert({
           where: {
             unique_cfg_clave_vigencia: {
+              lineaId: lineaIdGuardar,
               claveDeptoReporte: CLAVE_META_GENERAL_REPORTE,
               vigenteDesdeYearWeek: semanaVig.yearWeek,
             },
           },
           create: {
+            lineaId: lineaIdGuardar,
             claveDeptoReporte: CLAVE_META_GENERAL_REPORTE,
             departamentoId: null,
             departamentoCodigoExterno: "GENERAL",

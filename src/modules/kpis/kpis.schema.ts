@@ -128,6 +128,11 @@ const booleanQueryTriState = z.preprocess((val) => {
 
 export const analisisModelosQuerySchema = z.object({
   ...periodoQueryFields,
+  lineaId: z.coerce
+    .number({ invalid_type_error: "lineaId debe ser numérico" })
+    .int()
+    .positive()
+    .optional(),
   ambito: ambitoAnalisisSchema,
   incluirConcentradoSinLote: booleanQueryOptional(true),
   modo: z.enum(["completo", "resumen"]).default("completo"),
@@ -137,6 +142,11 @@ export type AnalisisModelosQuery = z.infer<typeof analisisModelosQuerySchema>;
 
 export const analisisModelosDetalleQuerySchema = z.object({
   ...periodoQueryFields,
+  lineaId: z.coerce
+    .number({ invalid_type_error: "lineaId debe ser numérico" })
+    .int()
+    .positive()
+    .optional(),
   ambito: ambitoAnalisisSchema,
   defectoId: z.coerce
     .number({ invalid_type_error: "defectoId debe ser numérico" })

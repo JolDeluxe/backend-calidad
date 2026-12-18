@@ -377,9 +377,10 @@ export class AcumuladoSemanalService {
     ] = await Promise.all([
       obtenerCapacidadesDatosG(params.usuarioId),
       resolverConfiguracionDepartamentosEnSemana(objetivo.yearWeek, lineaActiva?.id),
-      resolverMetaGeneralEnSemana(objetivo.yearWeek),
+      resolverMetaGeneralEnSemana(objetivo.yearWeek, lineaActiva?.id),
       prisma.configuracionReporteDeptoVigencia.findMany({
         where: {
+          ...(lineaActiva ? { lineaId: lineaActiva.id } : {}),
           vigenteDesdeYearWeek: { lte: hastaYearWeekAcumulado },
         },
         orderBy: [{ claveDeptoReporte: "asc" }, { vigenteDesdeYearWeek: "desc" }],

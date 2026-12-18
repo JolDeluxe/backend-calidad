@@ -1,4 +1,11 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "../../config/database";
+import {
+  esLineaBota,
+  listarLineasNegocioActivas,
+  resolverLineaActiva,
+  type LineaNegocioInfo,
+} from "../../utils/lineas.utils";
 import {
   desplazarSemanaOperativa,
   resolverSemanaObjetivoJunta,
@@ -94,6 +101,8 @@ export interface KpiTopCorteAdornoItem {
 }
 
 export interface KpisReporteResponse {
+  linea?: LineaNegocioInfo;
+  lineasNegocioDisponibles?: LineaNegocioInfo[];
   periodo?: PeriodoKpis;
   periodoDetalle?: {
     periodo: PeriodoKpis;
@@ -232,6 +241,11 @@ export class KpisService {
     const periodoResuelto = resolverPeriodoKpis(params);
     const objetivo = periodoResuelto.semanaReferencia;
     const enCursoPlanta = periodoResuelto.enCursoPlanta;
+    const [lineaActiva, lineasNegocioDisponibles] = await Promise.all([
+      resolverLineaActiva(params.lineaId),
+      listarLineasNegocioActivas(),
+    ]);
+    const esBota = esLineaBota(lineaActiva.codigo);
 
     const ventanaTendencia =
       periodoResuelto.periodo === "semana"
@@ -263,7 +277,7 @@ export class KpisService {
       aniosProdDb,
       metaGeneralPct,
     ] = await Promise.all([
-      resolverConfiguracionDepartamentosEnSemana(objetivo.yearWeek),
+      resolverConfiguracionDepartamentosEnSemana(objetivo.yearWeek, lineaActiva.id),
       prisma.departamento.findMany({
         where: { estado: "ACTIVO", eliminadoEn: null },
         select: { id: true, codigo: true, nombre: true },
@@ -283,34 +297,43 @@ export class KpisService {
           devolucionesPares: true,
         },
       }),
-      prisma.calidadCscSemanal.findMany({
-        where: {
-          yearWeek: { in: yearWeeksConsulta },
-        },
-        select: {
-          yearWeek: true,
-          totalRechazos: true,
-          paresSinIncidencia: true,
-        },
-      }),
+      esBota
+        ? prisma.calidadCscSemanal.findMany({
+            where: {
+              yearWeek: { in: yearWeeksConsulta },
+            },
+            select: {
+              yearWeek: true,
+              totalRechazos: true,
+              paresSinIncidencia: true,
+            },
+          })
+        : Promise.resolve([]),
       prisma.produccionSemanalDepartamento.findMany({
         select: { anioIso: true },
         distinct: ["anioIso"],
       }),
-      resolverMetaGeneralEnSemana(objetivo.yearWeek),
+      resolverMetaGeneralEnSemana(objetivo.yearWeek, lineaActiva.id),
     ]);
 
-    const deptoAcabado = deptosCatalogoDb.find((d) =>
-      d.codigo.toUpperCase().includes("ACABADO")
-    );
+    const deptoIdsLinea = configs
+      .map((c) => c.departamentoId)
+      .filter((id): id is number => id !== null);
+
+    const deptoAcabado = esBota
+      ? deptosCatalogoDb.find((d) => d.codigo.toUpperCase().includes("ACABADO"))
+      : undefined;
     const acabadoId = deptoAcabado?.id ?? -1;
-    const deptoAdorno = deptosCatalogoDb.find((d) =>
-      d.codigo.toUpperCase().includes("ADORNO")
-    );
+    const deptoAdorno = esBota
+      ? deptosCatalogoDb.find((d) => d.codigo.toUpperCase().includes("ADORNO"))
+      : undefined;
     const adornoId = deptoAdorno?.id ?? -1;
 
-    const [semanaAggRows, tendenciaDiaRows, anualAggRows, anualAcabadoRows] = await Promise.all([
-      prisma.$queryRaw<SemanaAggRow[]>`
+    const [semanaAggRows, tendenciaDiaRows, anualAggRows, anualAcabadoRows] =
+      deptoIdsLinea.length === 0
+        ? [[], [], [], []]
+        : await Promise.all([
+            prisma.$queryRaw<SemanaAggRow[]>`
         SELECT
           t.defDeptoId,
           t.audDeptoId,
@@ -336,12 +359,13 @@ export class KpisService {
           LEFT JOIN inspecciones_historicas_origen oho ON oho.id = d.historico_origen_id
           WHERE d.eliminado_en IS NULL
             AND c.eliminado_en IS NULL
+            AND d.def_depto_id IN (${Prisma.join(deptoIdsLinea)})
             AND c.fecha_inspeccion >= ${periodoResuelto.inicioUtc}
             AND c.fecha_inspeccion < ${periodoResuelto.finUtc}
         ) t
         GROUP BY t.defDeptoId, t.audDeptoId, t.defectoId, t.lineaTexto
       `,
-      prisma.$queryRaw<TendenciaDiaRow[]>`
+            prisma.$queryRaw<TendenciaDiaRow[]>`
         SELECT
           t.defDeptoId,
           t.lineaTexto,
@@ -365,12 +389,13 @@ export class KpisService {
           LEFT JOIN inspecciones_historicas_origen oho ON oho.id = d.historico_origen_id
           WHERE d.eliminado_en IS NULL
             AND c.eliminado_en IS NULL
+            AND d.def_depto_id IN (${Prisma.join(deptoIdsLinea)})
             AND c.fecha_inspeccion >= ${inicioVentana}
             AND c.fecha_inspeccion < ${finObjetivo}
         ) t
         GROUP BY t.defDeptoId, t.lineaTexto, t.diaMex
       `,
-      prisma.$queryRaw<AnualAggRow[]>`
+            prisma.$queryRaw<AnualAggRow[]>`
         SELECT
           d.def_depto_id AS defDeptoId,
           d.defecto_id AS defectoId,
@@ -380,11 +405,13 @@ export class KpisService {
         INNER JOIN inspecciones_cabecera c ON c.id = d.inspeccion_id
         WHERE d.eliminado_en IS NULL
           AND c.eliminado_en IS NULL
+          AND d.def_depto_id IN (${Prisma.join(deptoIdsLinea)})
           AND c.fecha_inspeccion >= ${inicioAnio}
           AND c.fecha_inspeccion < ${finObjetivo}
         GROUP BY d.def_depto_id, d.defecto_id
       `,
-      prisma.$queryRaw<AnualAggRow[]>`
+            acabadoId > 0
+              ? prisma.$queryRaw<AnualAggRow[]>`
         SELECT
           t.defDeptoId,
           t.defectoId,
@@ -413,8 +440,9 @@ export class KpisService {
             AND c.fecha_inspeccion < ${finObjetivo}
         ) t
         GROUP BY t.defDeptoId, t.defectoId, t.lineaTexto
-      `,
-    ]);
+      `
+              : Promise.resolve([]),
+          ]);
 
     const aniosSet = new Set<number>([2024, 2025, objetivo.anioIso, enCursoPlanta.anioIso]);
     for (const a of aniosProdDb) aniosSet.add(a.anioIso);
@@ -491,10 +519,6 @@ export class KpisService {
         prodPlanta += prodPorSemDepto.get(`${sem.yearWeek}:${dId}`)?.prod || 0;
       }
 
-      const csc = cscPorYearWeek.get(sem.yearWeek);
-      const defCsc = csc ? csc.totalRechazos : 0;
-      const prodCsc = csc ? csc.totalRechazos + csc.paresSinIncidencia : 0;
-
       tendenciaGeneralPlanta.push({
         anioIso: sem.anioIso,
         semanaIso: sem.semanaIso,
@@ -505,14 +529,20 @@ export class KpisService {
           prodPlanta > 0 ? Number(((defPlanta / prodPlanta) * 100).toFixed(2)) : 0,
       });
 
-      tendenciaCsc.push({
-        anioIso: sem.anioIso,
-        semanaIso: sem.semanaIso,
-        yearWeek: sem.yearWeek,
-        defectos: defCsc,
-        produccion: prodCsc,
-        porcentaje: prodCsc > 0 ? Number(((defCsc / prodCsc) * 100).toFixed(2)) : 0,
-      });
+      if (esBota) {
+        const csc = cscPorYearWeek.get(sem.yearWeek);
+        const defCsc = csc ? csc.totalRechazos : 0;
+        const prodCsc = csc ? csc.totalRechazos + csc.paresSinIncidencia : 0;
+
+        tendenciaCsc.push({
+          anioIso: sem.anioIso,
+          semanaIso: sem.semanaIso,
+          yearWeek: sem.yearWeek,
+          defectos: defCsc,
+          produccion: prodCsc,
+          porcentaje: prodCsc > 0 ? Number(((defCsc / prodCsc) * 100).toFixed(2)) : 0,
+        });
+      }
     }
 
     const construirFicha = (opts: {
@@ -750,7 +780,7 @@ export class KpisService {
     };
 
     const agrupacionesResueltas =
-      !params.departamentoId && !params.lineaId
+      esBota && !params.departamentoId
         ? resolverAgrupacionesKpi(
             deptosReporte
               .filter((c) => c.departamentoId !== null)
@@ -768,11 +798,10 @@ export class KpisService {
       const deptoId = cfg.departamentoId!;
       if (params.departamentoId && params.departamentoId !== deptoId) continue;
 
-      const esAcabado = cfg.codigo.toUpperCase().includes("ACABADO");
+      const esAcabado = esBota && cfg.codigo.toUpperCase().includes("ACABADO");
 
-      if (!params.lineaId) {
-        fichas.push(
-          construirFicha({
+      fichas.push(
+        construirFicha({
             fichaId: `DEPTO:${deptoId}:GENERAL`,
             departamentoId: deptoId,
             departamentoIds: [deptoId],
@@ -782,8 +811,7 @@ export class KpisService {
             esAcabadoPorLinea: false,
             metaDefectoPct: cfg.metaDefectoPct,
           })
-        );
-      }
+      );
 
       if (esAcabado) {
         const lineasSet = new Set<string>(["L1", "L2"]);
@@ -934,6 +962,8 @@ export class KpisService {
       });
 
     return {
+      linea: lineaActiva,
+      lineasNegocioDisponibles,
       periodo: periodoResuelto.periodo,
       periodoDetalle: {
         periodo: periodoResuelto.periodo,

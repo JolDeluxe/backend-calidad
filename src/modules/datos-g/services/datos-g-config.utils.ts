@@ -1,11 +1,13 @@
 import { prisma } from "../../../config/database";
 import { BadRequestError } from "../../../utils/errors";
 import { permissionsService } from "../../auth/services/permissions.service";
+import { resolverLineaActiva } from "../../../utils/lineas.utils";
 
 export interface LineaDatosGItem {
   id: number;
   codigo: string;
   nombre: string;
+  unidadMedida?: "PARES" | "PIEZAS";
 }
 
 export interface CapacidadesDatosG {
@@ -18,12 +20,18 @@ export const CLAVE_META_GENERAL_REPORTE = "GENERAL";
 export const META_GENERAL_DEFAULT_PCT = 4.0;
 
 /**
- * Resuelve la meta general anual vigente en una semana (`targetYearWeek`).
+ * Resuelve la meta general anual vigente en una semana (`targetYearWeek`) para la línea indicada.
+ * Si no se especifica `lineaId`, resuelve la línea `"BOTA"` por código.
  * Si no existe configuración explícita, retorna el valor oficial por defecto (4.00%).
  */
-export async function resolverMetaGeneralEnSemana(targetYearWeek: number): Promise<number> {
+export async function resolverMetaGeneralEnSemana(
+  targetYearWeek: number,
+  lineaId?: number
+): Promise<number> {
+  const lineaObj = await resolverLineaActiva(lineaId);
   const vig = await prisma.configuracionReporteDeptoVigencia.findFirst({
     where: {
+      lineaId: lineaObj.id,
       claveDeptoReporte: CLAVE_META_GENERAL_REPORTE,
       vigenteDesdeYearWeek: { lte: targetYearWeek },
     },
@@ -269,6 +277,7 @@ export async function resolverConfiguracionDepartamentosEnSemana(
     }),
     prisma.configuracionReporteDeptoVigencia.findMany({
       where: {
+        ...(lineaId !== undefined ? { lineaId } : {}),
         claveDeptoReporte: { not: CLAVE_META_GENERAL_REPORTE },
         vigenteDesdeYearWeek: { lte: targetYearWeek },
       },
@@ -280,6 +289,7 @@ export async function resolverConfiguracionDepartamentosEnSemana(
     }),
     prisma.configuracionReporteDeptoVigencia.findMany({
       where: {
+        ...(lineaId !== undefined ? { lineaId } : {}),
         claveDeptoReporte: { not: CLAVE_META_GENERAL_REPORTE },
       },
       orderBy: [

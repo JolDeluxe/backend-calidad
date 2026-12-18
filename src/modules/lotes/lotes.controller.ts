@@ -7,7 +7,9 @@ export class LotesController {
     try {
       const loteCodigo = req.params.lote as string;
       const lista = req.query.lista as string | undefined;
-      const lote = await lotesService.getByCodigoLote(loteCodigo, lista);
+      const lineaIdRaw = req.query.lineaId ? Number(req.query.lineaId) : undefined;
+      const lineaId = lineaIdRaw && Number.isFinite(lineaIdRaw) && lineaIdRaw > 0 ? lineaIdRaw : undefined;
+      const lote = await lotesService.getByCodigoLote(loteCodigo, lista, lineaId);
       sendSuccess(res, lote, "Lote recuperado exitosamente");
     } catch (error) {
       next(error);

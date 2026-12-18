@@ -8,6 +8,7 @@ import {
   type FileMetadataResult,
 } from "./lotes-file-resolver";
 import { syncLogger } from "../../../utils/sync-logger";
+import { resolverLineaPorCodigo } from "../../../utils/lineas.utils";
 
 export interface ImportLotesOptions {
   filePath?: string;
@@ -336,9 +337,11 @@ export async function importarLotesDesdeCSV(options: ImportLotesOptions = {}): P
     );
   }
 
-  // 6. Cargar estado actual de MySQL en memoria de forma optimizada
-  // Proyección ligera de todos los lotes de la base de datos
+  // 6. Cargar estado actual de MySQL en memoria de forma optimizada (exclusivamente línea BOTA resuelta dinámicamente)
+  // Garantiza que la reconciliación/inactivación de BOTA nunca afecte lotes de ACCESORIOS
+  const botaLinea = await resolverLineaPorCodigo("BOTA");
   const lotesEnBD = await prisma.produccionLote.findMany({
+    where: { lineaId: botaLinea.id },
     select: {
       id: true,
       listaLote: true,
@@ -443,6 +446,8 @@ export async function importarLotesDesdeCSV(options: ImportLotesOptions = {}): P
         if (op.tipo === "INSERT") {
           await tx.produccionLote.create({
             data: {
+              lineaId: botaLinea.id,
+              origenImportacion: "BOTA_CSV",
               listaLote: op.item.listaLote,
               lista: op.item.lista,
               lote: op.item.lote,
@@ -460,6 +465,7 @@ export async function importarLotesDesdeCSV(options: ImportLotesOptions = {}): P
           await tx.produccionLote.update({
             where: { id: op.existenteId! },
             data: {
+              origenImportacion: "BOTA_CSV",
               listaLote: op.item.listaLote,
               lista: op.item.lista,
               idProducto: op.item.idProducto,

@@ -78,7 +78,7 @@ describe('Suite Exhaustiva de Reconciliación del Catálogo de Lotes (MBC)', () 
     expect(resInsert.rechazados).toBe(0);
 
     const loteEnBD = await prisma.produccionLote.findUnique({
-      where: { unique_lista_lote: { lista: listaPrueba, lote: lotePrueba } },
+      where: { unique_linea_lista_lote: { lineaId: 1, lista: listaPrueba, lote: lotePrueba } },
     });
     expect(loteEnBD).not.toBeNull();
     expect(loteEnBD?.modelo).toBe('3Z2LPH');
@@ -115,7 +115,7 @@ describe('Suite Exhaustiva de Reconciliación del Catálogo de Lotes (MBC)', () 
     expect(resUpdate.omitidos).toBe(0);
 
     const loteActualizado = await prisma.produccionLote.findUnique({
-      where: { unique_lista_lote: { lista: listaPrueba, lote: lotePrueba } },
+      where: { unique_linea_lista_lote: { lineaId: 1, lista: listaPrueba, lote: lotePrueba } },
     });
     expect(Number(loteActualizado?.cantidad)).toBe(25);
     expect(loteActualizado?.descripcion).toBe('BOTA MODIFICADA');
@@ -415,7 +415,7 @@ describe('Suite Exhaustiva de Reconciliación del Catálogo de Lotes (MBC)', () 
 
     // Verificar que en MySQL NO se insertó nada
     const enBd = await prisma.produccionLote.findUnique({
-      where: { unique_lista_lote: { lista, lote: loteNuevo } },
+      where: { unique_linea_lista_lote: { lineaId: 1, lista, lote: loteNuevo } },
     });
     expect(enBd).toBeNull();
   });
