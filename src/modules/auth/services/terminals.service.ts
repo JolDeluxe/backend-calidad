@@ -150,6 +150,7 @@ export class TerminalsService {
     nombre?: string;
     departamentoId: number;
     departamentosIds?: number[];
+    serieConsecutivo?: string;
     usuarioAuditId?: number;
   }) {
     let finalNombre = data.nombre?.trim();
@@ -177,6 +178,18 @@ export class TerminalsService {
       );
     }
 
+    const serieCodigo = data.serieConsecutivo?.trim().toUpperCase() || null;
+    if (serieCodigo) {
+      const serieDb = await prisma.consecutivoSerie.findUnique({
+        where: { codigo: serieCodigo },
+      });
+      if (!serieDb) {
+        throw new BadRequestError(
+          `La serie de consecutivo '${serieCodigo}' no existe en el catálogo. Créela primero antes de asignarla.`
+        );
+      }
+    }
+
     const credencialPlana = this.generateCredential();
     const credencialHash = this.hashCredential(credencialPlana);
 
@@ -186,6 +199,7 @@ export class TerminalsService {
         data: {
           nombre: finalNombre,
           departamentoId: data.departamentoId,
+          serieConsecutivo: serieCodigo,
           credencialHash,
           estado: "ACTIVO",
           departamentos: {
@@ -245,6 +259,7 @@ export class TerminalsService {
           id: terminal.id,
           nombre: terminal.nombre,
           departamentoId: terminal.departamentoId,
+          serieConsecutivo: terminal.serieConsecutivo,
           departamento: terminal.departamento,
           departamentos: departamentosActivos,
           departamentosIds: departamentosActivos.map((d) => d.departamentoId),
@@ -653,6 +668,90 @@ export class TerminalsService {
       departamentosIds: departamentosActivos.map((d) => d.departamentoId),
       lugarDeteccion,
     };
+  }
+
+  /**
+   * Asigna o actualiza explícitamente la serie lógica de consecutivo de una terminal.
+   * Permite sustituir hardware (PC nueva) conservando exactamente la continuidad del consecutivo.
+   */
+  async updateTerminalSerie(params: {
+    terminalId: number;
+    serieConsecutivo: string;
+    motivo?: string;
+    usuarioAuditId?: number;
+  }) {
+    const serieCodigo = params.serieConsecutivo.trim().toUpperCase();
+
+    return await prisma.$transaction(async (tx) => {
+      const serieDb = await tx.consecutivoSerie.findUnique({
+        where: { codigo: serieCodigo },
+      });
+      if (!serieDb) {
+        throw new BadRequestError(
+          `La serie de consecutivo '${serieCodigo}' no existe en el catálogo. Créela primero antes de asignarla.`
+        );
+      }
+
+      const locked = await tx.$queryRaw<
+        Array<{ id: number; nombre: string; departamento_id: number; serie_consecutivo: string | null }>
+      >`
+        SELECT id, nombre, departamento_id, serie_consecutivo
+        FROM terminales
+        WHERE id = ${params.terminalId}
+        FOR UPDATE
+      `;
+      if (!locked || locked.length === 0) {
+        throw new NotFoundError("Terminal no encontrada");
+      }
+
+      const previa = locked[0];
+      const actualizada = await tx.terminal.update({
+        where: { id: params.terminalId },
+        data: { serieConsecutivo: serieCodigo },
+        include: {
+          departamento: true,
+          serie: { select: { codigo: true, nombre: true, ultimoConsecutivo: true } },
+          departamentos: {
+            where: { activo: true },
+            include: { departamento: true },
+            orderBy: [{ esPrincipal: "desc" }, { departamentoId: "asc" }],
+          },
+        },
+      });
+
+      const departamentosActivos = this.extractDepartamentosActivos(actualizada);
+      const lugarDeteccion = resolverLugarDeteccionTerminal({
+        terminalNombre: actualizada.nombre,
+        departamentoPrincipalNombre: actualizada.departamento.nombre,
+        departamentosActivos,
+      });
+
+      await auditService.registrarEvento(
+        {
+          accion: "TERMINAL_SERIE_ACTUALIZADA",
+          modulo: "TERMINALES",
+          entidad: "terminal",
+          entidadId: String(params.terminalId),
+          descripcion: `Serie de consecutivo de terminal '${actualizada.nombre}' actualizada de '${previa.serie_consecutivo ?? "SIN_SERIE"}' a '${serieCodigo}'`,
+          motivo: params.motivo?.trim() || "Asignación explícita de serie lógica de consecutivo",
+          valoresAnteriores: { serieConsecutivo: previa.serie_consecutivo },
+          valoresPosteriores: { serieConsecutivo: serieCodigo },
+          contexto: {
+            usuarioId: params.usuarioAuditId,
+            departamentoId: actualizada.departamentoId,
+            terminalId: params.terminalId,
+          },
+        },
+        tx
+      );
+
+      return {
+        ...actualizada,
+        departamentosActivos,
+        departamentosIds: departamentosActivos.map((d) => d.departamentoId),
+        lugarDeteccion,
+      };
+    });
   }
 
   /**

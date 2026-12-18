@@ -14,11 +14,17 @@ export const itemDefectoCaptureSchema = z.object({
   notas: z.string().trim().max(255).optional().nullable(),
 });
 
-// El departamento de auditoría NO forma parte del contrato: lo determina exclusivamente la terminal validada.
 export const createInspeccionSchema = z.object({
-  lote: z.string().trim().min(1, "El código de lote es obligatorio"),
+  lote: z.string().trim().max(30).optional().nullable(),
   lista: z.string().trim().max(30).optional().nullable(),
   loteId: z.number().int().positive().optional().nullable(),
+  modeloTexto: z.string().trim().max(30).optional().nullable(),
+  departamentoAuditoriaId: z
+    .number()
+    .int()
+    .positive("El ID del departamento auditor debe ser válido")
+    .optional()
+    .nullable(),
   lineaId: z.number().int().positive("El ID de línea debe ser válido").optional().nullable(),
   lineaTexto: z.string().trim().max(30).optional().nullable(),
   horma: z.string().trim().max(60).optional().nullable(),
@@ -275,8 +281,17 @@ export const inspeccionIdParamSchema = z.object({
   id: z.coerce.number().int().positive("El ID de la inspección debe ser un entero positivo"),
 });
 
+const UUID_PUBLICO_REGEX =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
 export const detalleIdParamSchema = z.object({
-  id: z.coerce.number().int().positive("El ID del detalle debe ser un entero positivo"),
+  id: z
+    .string({ required_error: "Identificador del detalle requerido" })
+    .trim()
+    .refine(
+      (val) => UUID_PUBLICO_REGEX.test(val) || (/^\d+$/.test(val) && Number(val) > 0),
+      "El identificador del detalle debe ser una referencia UUID válida"
+    ),
 });
 
 export const detalleIncluirQuerySchema = z.object({

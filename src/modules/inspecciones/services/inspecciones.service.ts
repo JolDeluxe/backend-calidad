@@ -5,6 +5,7 @@ import { auditService } from "../../audit/services/audit.service";
 import { offlineAuthService } from "../../auth/services/offline-auth.service";
 import { permissionsService } from "../../auth/services/permissions.service";
 import { inspeccionesLegacyService, type LegacyWriteResult } from "./inspecciones-legacy.service";
+import { consecutivosSeriesService } from "./consecutivos-series.service";
 import { matrizVisibilidadDefectosService } from "../../defectos/services/matriz-visibilidad.service";
 import { terminalsService } from "../../auth/services/terminals.service";
 import {
@@ -16,6 +17,7 @@ import {
   type TerminalDepartamentoSnapshotItem,
 } from "../utils/nomenclatura-defectos";
 import { resolverAgrupacionesKpi } from "../../kpis/kpis-agrupaciones.config";
+import { esLineaAccesorios, resolverLineaActiva } from "../../../utils/lineas.utils";
 import {
   NOMBRES_MESES_ES,
   formatearDiaDisponible,
@@ -39,9 +41,11 @@ export interface ItemDefectoInput {
 }
 
 export interface CreateInspeccionParams {
-  lote: string;
+  lote?: string | null;
   lista?: string | null;
   loteId?: number | null;
+  modeloTexto?: string | null;
+  departamentoAuditoriaId?: number | null;
   lineaId?: number | null;
   lineaTexto?: string | null;
   horma?: string | null;
@@ -82,7 +86,9 @@ export interface SyncOfflineItemInput {
   esContingencia?: boolean;
   motivoContingencia?: string | null;
   payload: {
-    lote: string;
+    lote?: string | null;
+    modeloTexto?: string | null;
+    departamentoAuditoriaId?: number | null;
     lineaId?: number | null;
     lineaTexto?: string | null;
     horma?: string | null;
@@ -149,6 +155,8 @@ export interface FiltrosBaseInspeccionesParams {
   terminalId?: number;
   soloEliminados?: boolean;
   soloExternos?: boolean;
+  /** Resuelto en servidor a partir del rol efectivo: solo SUPER_ADMIN recibe IDs internos y puede buscar por id:N */
+  esSuperAdmin?: boolean;
 }
 
 export interface GetInspeccionesParams extends FiltrosBaseInspeccionesParams {
@@ -172,6 +180,7 @@ export interface EliminacionLogicaParams {
   usuarioId: number;
   motivo?: string;
   terminalPermitidaId?: number;
+  esSuperAdmin?: boolean;
   reqInfo?: { ip?: string; userAgent?: string; method?: string; url?: string };
 }
 
@@ -590,7 +599,40 @@ export class InspeccionesService {
       topModelosPorDepto,
     };
   }
-  async cancelarDetalleInspeccion(detalleId: number, params: EliminacionLogicaParams) {
+  private async resolverDetalleIdPorIdentificador(
+    identificador: string | number,
+    esSuperAdmin: boolean
+  ): Promise<number> {
+    const raw = String(identificador).trim();
+    const uuidRegex =
+      /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+    if (uuidRegex.test(raw)) {
+      const found = await prisma.inspeccionDetalle.findUnique({
+        where: { codigoPublico: raw },
+        select: { id: true },
+      });
+      if (!found) {
+        throw new NotFoundError("El registro de defecto no existe");
+      }
+      return found.id;
+    }
+
+    if (/^\d+$/.test(raw) && Number(raw) > 0) {
+      if (!esSuperAdmin) {
+        throw new ForbiddenError(
+          "Acceso denegado: debe utilizar la referencia pública (UUID) del registro"
+        );
+      }
+      return Number(raw);
+    }
+
+    throw new BadRequestError("Identificador de registro no válido");
+  }
+
+  async cancelarDetalleInspeccion(identificador: string | number, params: EliminacionLogicaParams) {
+    const esSuperAdmin = params.esSuperAdmin === true;
+    const detalleId = await this.resolverDetalleIdPorIdentificador(identificador, esSuperAdmin);
     const detalle = await prisma.inspeccionDetalle.findUnique({
       where: { id: detalleId },
       include: {
@@ -669,14 +711,28 @@ export class InspeccionesService {
         } as any,
       }, tx);
 
-      return cancelado;
+      if (esSuperAdmin) {
+        return {
+          ...cancelado,
+          ref: cancelado.codigoPublico,
+        };
+      }
+      return {
+        ref: cancelado.codigoPublico,
+        serieConsecutivo: cancelado.serieConsecutivo,
+        consecutivoTerminal: cancelado.consecutivoTerminal,
+        eliminadoEn: cancelado.eliminadoEn,
+        eliminadoMotivo: cancelado.eliminadoMotivo,
+      };
     });
   }
 
   /**
    * Recupera (revierte el borrado lógico de) un defecto registrado. No hay borrado físico.
    */
-  async recuperarDetalleInspeccion(detalleId: number, params: EliminacionLogicaParams) {
+  async recuperarDetalleInspeccion(identificador: string | number, params: EliminacionLogicaParams) {
+    const esSuperAdmin = params.esSuperAdmin === true;
+    const detalleId = await this.resolverDetalleIdPorIdentificador(identificador, esSuperAdmin);
     const detalle = await prisma.inspeccionDetalle.findUnique({
       where: { id: detalleId },
       include: {
@@ -741,7 +797,19 @@ export class InspeccionesService {
         } as any,
       }, tx);
 
-      return recuperado;
+      if (esSuperAdmin) {
+        return {
+          ...recuperado,
+          ref: recuperado.codigoPublico,
+        };
+      }
+      return {
+        ref: recuperado.codigoPublico,
+        serieConsecutivo: recuperado.serieConsecutivo,
+        consecutivoTerminal: recuperado.consecutivoTerminal,
+        eliminadoEn: recuperado.eliminadoEn,
+        eliminadoMotivo: recuperado.eliminadoMotivo,
+      };
     });
   }
 
@@ -921,7 +989,7 @@ export class InspeccionesService {
     }
     const prevLineaId = previa.lineaId ?? null;
     const nextLineaId = entrante.lineaId ?? null;
-    if (prevLineaId !== nextLineaId) {
+    if (nextLineaId !== null && prevLineaId !== nextLineaId) {
       return false;
     }
     if (previa.detalles.length !== entrante.detalles.length) {
@@ -951,6 +1019,8 @@ export class InspeccionesService {
       lote: codigoLote,
       lista: listaParam,
       loteId: loteIdParam,
+      modeloTexto: modeloTextoParam,
+      departamentoAuditoriaId: deptoAuditoriaSolicitadoId,
       lineaId,
       lineaTexto,
       horma: hormaParam,
@@ -968,7 +1038,13 @@ export class InspeccionesService {
     if (claveIdempotencia) {
       const previa = await this.buscarPorClaveIdempotencia(usuarioId, claveIdempotencia);
       if (previa) {
-        if (!this.esPayloadEquivalente(previa as any, { lote: codigoLote, lineaId, detalles })) {
+        if (
+          !this.esPayloadEquivalente(previa as any, {
+            lote: codigoLote || "",
+            lineaId,
+            detalles,
+          })
+        ) {
           throw new ConflictError(
             `Conflicto de idempotencia: la clave '${claveIdempotencia}' ya fue utilizada por este inspector con un contenido de inspección diferente.`,
           );
@@ -978,57 +1054,12 @@ export class InspeccionesService {
       }
     }
 
-    const loteExistente = loteIdParam
-      ? await prisma.produccionLote.findFirst({
-          where: { id: loteIdParam, eliminadoEn: null },
-        })
-      : await prisma.produccionLote.findFirst({
-          where: {
-            OR: [
-              { listaLote: codigoLote.trim() },
-              listaParam
-                ? { lote: codigoLote.trim(), lista: listaParam.trim() }
-                : { lote: codigoLote.trim() },
-            ],
-            eliminadoEn: null,
-          },
-          orderBy: { id: "desc" },
-        });
-
-    if (!loteExistente) {
-      throw new NotFoundError(`El lote '${codigoLote}' no existe en el sistema de producción.`);
-    }
-
-    if (loteExistente.estado !== "ACTIVO") {
-      throw new BadRequestError(`El lote '${codigoLote}' no está activo en el sistema de producción.`);
-    }
-
-    // Un mismo defecto no puede repetirse en una captura (la interfaz acumula pares del mismo defecto)
-    const idsRepetidos = detalles
-      .map((d) => d.defectoId)
-      .filter((id, idx, arr) => arr.indexOf(id) !== idx);
-    if (idsRepetidos.length > 0) {
-      throw new BadRequestError(
-        `Defectos duplicados en la captura: IDs [${Array.from(new Set(idsRepetidos)).join(", ")}]. Acumule los pares en una sola línea.`
-      );
-    }
-
-    // Los pares defectuosos de un defecto no pueden exceder la cantidad del lote (misma regla que la interfaz)
-    const maxPares = Math.max(1, Math.floor(Number(loteExistente.cantidad)));
-    const excedido = detalles.find((d) => d.paresDefectuosos > maxPares);
-    if (excedido) {
-      throw new BadRequestError(
-        `Los pares defectuosos (${excedido.paresDefectuosos}) exceden la cantidad del lote (${maxPares}).`
-      );
-    }
-
-    // 1. El departamento auditor de cabecera se obtiene del departamento principal de la terminal física
+    // 1. Validar terminal física y resolver departamentos asignados a la estación
     if (!terminal || !terminal.departamentoId) {
       throw new BadRequestError(
         "No es posible capturar inspecciones: se requiere una estación de trabajo física vinculada y activa."
       );
     }
-    const deptoAuditoriaId = terminal.departamentoId;
 
     // Resolver departamentos activos asociados a la terminal (1:N o M:N)
     let departamentosActivosTerminal: TerminalDepartamentoSnapshotItem[] = [];
@@ -1063,17 +1094,17 @@ export class InspeccionesService {
       }
     }
 
-    const deptoAuditoria = await prisma.departamento.findUnique({
-      where: { id: deptoAuditoriaId },
+    const deptoPrincipalDeTerminal = await prisma.departamento.findUnique({
+      where: { id: terminal.departamentoId },
       select: { id: true, codigo: true, nombre: true, numeroLineas: true },
     });
 
-    if (departamentosActivosTerminal.length === 0 && deptoAuditoria) {
+    if (departamentosActivosTerminal.length === 0 && deptoPrincipalDeTerminal) {
       departamentosActivosTerminal = [
         {
-          departamentoId: deptoAuditoria.id,
-          codigo: deptoAuditoria.codigo,
-          nombre: deptoAuditoria.nombre,
+          departamentoId: deptoPrincipalDeTerminal.id,
+          codigo: deptoPrincipalDeTerminal.codigo,
+          nombre: deptoPrincipalDeTerminal.nombre,
           esPrincipal: true,
         },
       ];
@@ -1081,10 +1112,28 @@ export class InspeccionesService {
 
     const terminalDepartamentosIds = Array.from(
       new Set([
-        deptoAuditoriaId,
+        terminal.departamentoId,
         ...departamentosActivosTerminal.map((d) => d.departamentoId),
       ])
     );
+
+    if (
+      deptoAuditoriaSolicitadoId &&
+      !terminalDepartamentosIds.includes(deptoAuditoriaSolicitadoId)
+    ) {
+      throw new ForbiddenError(
+        "El producto o departamento seleccionado no está asignado a esta estación de trabajo."
+      );
+    }
+
+    const deptoAuditoriaId = deptoAuditoriaSolicitadoId || terminal.departamentoId;
+    const deptoAuditoria =
+      deptoAuditoriaId === terminal.departamentoId
+        ? deptoPrincipalDeTerminal
+        : await prisma.departamento.findUnique({
+            where: { id: deptoAuditoriaId },
+            select: { id: true, codigo: true, nombre: true, numeroLineas: true },
+          });
 
     const lugarDeteccionTerminal = resolverLugarDeteccionTerminal({
       terminalNombre: terminal.nombre,
@@ -1093,6 +1142,7 @@ export class InspeccionesService {
     });
 
     let lineaCodigoDb: string | null = null;
+    let lineaEfectivaId: number | null = lineaId || null;
     if (lineaId) {
       const linea = await prisma.linea.findUnique({
         where: { id: lineaId },
@@ -1103,7 +1153,6 @@ export class InspeccionesService {
       }
       lineaCodigoDb = linea.codigo;
 
-      // Validar que al menos uno de los departamentos activos de la terminal pertenezca a la línea especificada
       const deptoEnLinea = await prisma.departamentoLinea.findFirst({
         where: {
           lineaId,
@@ -1115,6 +1164,81 @@ export class InspeccionesService {
       if (!deptoEnLinea) {
         throw new BadRequestError(
           "El departamento auditor no está asignado o no está activo en la línea de producción especificada."
+        );
+      }
+    } else {
+      const deptoLinea = await prisma.departamentoLinea.findFirst({
+        where: {
+          departamentoId: deptoAuditoriaId,
+          activo: true,
+          eliminadoEn: null,
+          linea: { estado: "ACTIVO", eliminadoEn: null },
+        },
+        orderBy: [{ orden: "asc" }, { lineaId: "asc" }],
+        select: { lineaId: true },
+      });
+      lineaEfectivaId = deptoLinea?.lineaId ?? null;
+    }
+
+    const lineaInfo = lineaEfectivaId ? await resolverLineaActiva(lineaEfectivaId) : null;
+    const esAccesorios = esLineaAccesorios(lineaInfo?.codigo);
+
+    // 2. Validar Lote (obligatorio en BOTA, opcional en ACCESORIOS cuando es captura general)
+    const loteTrim = codigoLote?.trim() || "";
+    const tieneLote = Boolean(loteIdParam || loteTrim.length > 0);
+    let loteExistente: Awaited<ReturnType<typeof prisma.produccionLote.findFirst>> | null = null;
+
+    if (tieneLote) {
+      loteExistente = loteIdParam
+        ? await prisma.produccionLote.findFirst({
+            where: {
+              id: loteIdParam,
+              ...(lineaEfectivaId ? { lineaId: lineaEfectivaId } : {}),
+              eliminadoEn: null,
+            },
+          })
+        : await prisma.produccionLote.findFirst({
+            where: {
+              ...(lineaEfectivaId ? { lineaId: lineaEfectivaId } : {}),
+              OR: [
+                { listaLote: loteTrim },
+                listaParam
+                  ? { lote: loteTrim, lista: listaParam.trim() }
+                  : { lote: loteTrim },
+              ],
+              eliminadoEn: null,
+            },
+            orderBy: { id: "desc" },
+          });
+
+      if (!loteExistente) {
+        throw new NotFoundError(`El lote '${loteTrim || loteIdParam}' no existe en el sistema de producción.`);
+      }
+
+      if (loteExistente.estado !== "ACTIVO") {
+        throw new BadRequestError(`El lote '${loteTrim || loteExistente.lote}' no está activo en el sistema de producción.`);
+      }
+    } else if (!esAccesorios) {
+      throw new BadRequestError("El código de lote es obligatorio.");
+    }
+
+    // Un mismo defecto no puede repetirse en una captura (la interfaz acumula unidades del mismo defecto)
+    const idsRepetidos = detalles
+      .map((d) => d.defectoId)
+      .filter((id, idx, arr) => arr.indexOf(id) !== idx);
+    if (idsRepetidos.length > 0) {
+      throw new BadRequestError(
+        `Defectos duplicados en la captura: IDs [${Array.from(new Set(idsRepetidos)).join(", ")}]. Acumule las unidades en una sola línea.`
+      );
+    }
+
+    // Validar contra cantidad del lote únicamente cuando existe un lote asociado
+    if (loteExistente) {
+      const maxPares = Math.max(1, Math.floor(Number(loteExistente.cantidad)));
+      const excedido = detalles.find((d) => d.paresDefectuosos > maxPares);
+      if (excedido) {
+        throw new BadRequestError(
+          `Las unidades defectuosas (${excedido.paresDefectuosos}) exceden la cantidad del lote (${maxPares}).`
         );
       }
     }
@@ -1238,23 +1362,35 @@ export class InspeccionesService {
       );
     }
 
-    const hormaEfectiva = hormaParam || loteExistente.horma || null;
+    const hormaEfectiva = hormaParam || loteExistente?.horma || null;
+    const modeloTextoEfectivo =
+      modeloTextoParam?.trim().toUpperCase() || loteExistente?.modelo || null;
 
     const ejecutarTransaccion = () =>
       prisma.$transaction(async (tx) => {
+      const serieTerminal = await consecutivosSeriesService.validarSerieTerminalExplicita(
+        tx,
+        terminal.id
+      );
+      const bloqueConsecutivos = await consecutivosSeriesService.reservarBloqueConsecutivos(
+        tx,
+        serieTerminal.codigo,
+        detallesPreparados.length
+      );
       const folio = await this.generateNextFolio(tx);
 
       const cabecera = await tx.inspeccionCabecera.create({
         data: {
           folio,
-          loteId: loteExistente.id,
+          loteId: loteExistente?.id ?? null,
+          modeloTexto: modeloTextoEfectivo,
           inspectorId: usuarioId,
           departamentoAuditoriaId: deptoAuditoriaId,
           terminalId: terminal?.id || null,
           terminalTexto: terminal.nombre,
           lugarDeteccionTexto: lugarDeteccionTerminal,
           departamentosTerminalSnapshot: departamentosActivosTerminal as unknown as Prisma.InputJsonValue,
-          lineaId: lineaId || null,
+          lineaId: lineaEfectivaId,
           lineaTexto:
             (deptoAuditoria?.numeroLineas ?? 1) > 1
               ? lineaTexto || (lineaId ? null : "L1")
@@ -1268,8 +1404,10 @@ export class InspeccionesService {
       });
 
       await tx.inspeccionDetalle.createMany({
-        data: detallesPreparados.map((item) => ({
+        data: detallesPreparados.map((item, idx) => ({
           inspeccionId: cabecera.id,
+          serieConsecutivo: bloqueConsecutivos.serieCodigo,
+          consecutivoTerminal: bloqueConsecutivos.inicio + idx,
           defectoId: item.defectoId,
           defDeptoId: item.defDeptoId,
           paresDefectuosos: item.paresDefectuosos,
@@ -1316,16 +1454,20 @@ export class InspeccionesService {
           modulo: "CALIDAD_OPERATIVA",
           entidad: "inspeccion_cabecera",
           entidadId: String(cabecera.id),
-          descripcion: `Inspección ${folio} capturada para lote ${loteExistente.lote} con ${detalles.length} defectos registrados.`,
+          descripcion: loteExistente
+            ? `Inspección ${folio} capturada para lote ${loteExistente.lote} con ${detalles.length} defectos registrados.`
+            : `Inspección ${folio} capturada sin lote (${deptoAuditoria?.nombre ?? deptoAuditoriaId}) con ${detalles.length} defectos registrados.`,
           valoresAnteriores: null,
           valoresPosteriores: {
             folio: cabecera.folio,
-            loteId: loteExistente.id,
-            loteCodigo: loteExistente.lote,
-            modelo: loteExistente.modelo,
-            cantidadLote: Number(loteExistente.cantidad),
+            loteId: loteExistente?.id ?? null,
+            loteCodigo: loteExistente?.lote ?? null,
+            modelo: modeloTextoEfectivo,
+            cantidadLote: loteExistente ? Number(loteExistente.cantidad) : null,
             departamentoAuditoriaId: deptoAuditoriaId,
             terminalId: terminal?.id || null,
+            serieConsecutivo: bloqueConsecutivos.serieCodigo,
+            rangoConsecutivos: [bloqueConsecutivos.inicio, bloqueConsecutivos.fin],
             totalDefectos: detalles.length,
             totalParesDefectuosos: detalles.reduce((acc, d) => acc + d.paresDefectuosos, 0),
           },
@@ -1346,7 +1488,7 @@ export class InspeccionesService {
       });
 
     // Reintenta ante colisión del folio correlativo (capturas simultáneas) o carrera de idempotencia.
-    const MAX_INTENTOS = 5;
+    const MAX_INTENTOS = 20;
     for (let intento = 1; ; intento++) {
       try {
         const inspeccion = await ejecutarTransaccion();
@@ -1357,7 +1499,7 @@ export class InspeccionesService {
         if (claveIdempotencia) {
           const previa = await this.buscarPorClaveIdempotencia(usuarioId, claveIdempotencia);
           if (previa) {
-            if (!this.esPayloadEquivalente(previa as any, { lote: codigoLote, lineaId, detalles })) {
+            if (!this.esPayloadEquivalente(previa as any, { lote: codigoLote || "", lineaId, detalles })) {
               throw new ConflictError(
                 `Conflicto de idempotencia: la clave '${claveIdempotencia}' ya fue utilizada por este inspector con un contenido de inspección diferente.`,
               );
@@ -1420,7 +1562,18 @@ export class InspeccionesService {
     const resultados: SyncOfflineItemResult[] = [];
     const { items, terminal, reqInfo } = params;
 
-    for (const item of items) {
+    // Ordenación local de cortesía por fechaCapturaDispositivo ASC dentro del lote.
+    // El consecutivo representa el orden de asignación en el servidor; nunca se sacrifica idempotencia ni integridad.
+    const itemsOrdenados = [...items].sort((a, b) => {
+      const ta = new Date(a.fechaCapturaDispositivo).getTime();
+      const tb = new Date(b.fechaCapturaDispositivo).getTime();
+      if (Number.isNaN(ta) && Number.isNaN(tb)) return 0;
+      if (Number.isNaN(ta)) return 1;
+      if (Number.isNaN(tb)) return -1;
+      return ta - tb;
+    });
+
+    for (const item of itemsOrdenados) {
       try {
         // 1. Validar firma criptográfica del offlineToken (permitiendo detectar expiración diferida)
         let verifiedToken;
@@ -1636,6 +1789,8 @@ export class InspeccionesService {
         // 5. Ejecutar registro idempotente en MySQL + reconciliación legacy TXT
         const { inspeccion, repetida, legacyResult } = await this.registrarInspeccion({
           lote: item.payload.lote,
+          modeloTexto: item.payload.modeloTexto,
+          departamentoAuditoriaId: item.payload.departamentoAuditoriaId,
           lineaId: item.payload.lineaId,
           lineaTexto: item.payload.lineaTexto,
           horma: item.payload.horma,
@@ -2134,49 +2289,84 @@ export class InspeccionesService {
       };
     }
 
-    // 4. Búsqueda por Lote, Modelo, Lista, Cliente o Defecto
+    // 4. Búsqueda por prefijos (#N WEB, H-N LEGACY, id:N solo SUPER_ADMIN) o búsqueda general
     if (params.busqueda) {
       const q = params.busqueda.trim();
-      const qNum = parseInt(q, 10);
-      const orConditions: any[] = [
-        {
-          inspeccion: {
-            lote: {
-              OR: [
-                { lote: { contains: q } },
-                { modelo: { contains: q } },
-                { lista: { contains: q } },
-                { cliente: { contains: q } },
-              ],
+      const matchIdInterno = q.match(/^id\s*:\s*(\d+)$/i);
+      const matchConsecutivoWeb = q.match(/^#(\d+)$/);
+      const matchHistoricoLegacy = q.match(/^H-(\d+)$/i);
+
+      if (matchIdInterno) {
+        if (params.esSuperAdmin === true) {
+          const idBuscado = Number(matchIdInterno[1]);
+          andConditions.push({
+            OR: [{ id: idBuscado }, { inspeccionId: idBuscado }],
+          });
+        } else {
+          // Seguridad: roles no-SUPER_ADMIN no pueden buscar ni inferir IDs internos de BD
+          andConditions.push({ id: -1 });
+        }
+      } else if (matchConsecutivoWeb) {
+        const consecutivoNum = Number(matchConsecutivoWeb[1]);
+        andConditions.push({
+          consecutivoTerminal: consecutivoNum,
+          inspeccion: { procedencia: "WEB" },
+        });
+      } else if (matchHistoricoLegacy) {
+        const noOrigStr = matchHistoricoLegacy[1];
+        andConditions.push({
+          inspeccion: { procedencia: "LEGACY" },
+          historicoOrigen: { noOriginal: noOrigStr },
+        });
+      } else {
+        const qNum = parseInt(q, 10);
+        const esEnteroPuro = /^\d+$/.test(q) && qNum > 0;
+        const orConditions: any[] = [
+          {
+            inspeccion: {
+              lote: {
+                OR: [
+                  { lote: { contains: q } },
+                  { modelo: { contains: q } },
+                  { lista: { contains: q } },
+                  { cliente: { contains: q } },
+                ],
+              },
             },
           },
-        },
-        {
-          inspeccion: {
-            modeloTexto: { contains: q },
+          {
+            inspeccion: {
+              modeloTexto: { contains: q },
+            },
           },
-        },
-        {
-          inspeccion: {
-            inspectorTexto: { contains: q },
+          {
+            inspeccion: {
+              inspectorTexto: { contains: q },
+            },
           },
-        },
-        {
-          defecto: {
-            defecto: { contains: q },
+          {
+            defecto: {
+              defecto: { contains: q },
+            },
           },
-        },
-      ];
+        ];
 
-      if (!isNaN(qNum)) {
-        orConditions.push({
-          defecto: {
-            clave: qNum,
-          },
-        });
+        if (!isNaN(qNum)) {
+          orConditions.push({
+            defecto: {
+              clave: qNum,
+            },
+          });
+        }
+        if (esEnteroPuro) {
+          orConditions.push({
+            consecutivoTerminal: qNum,
+            inspeccion: { procedencia: "WEB" },
+          });
+        }
+
+        andConditions.push({ OR: orConditions });
       }
-
-      andConditions.push({ OR: orConditions });
     }
 
     if (andConditions.length > 0) {
@@ -2228,11 +2418,15 @@ export class InspeccionesService {
       select: { id: true, codigo: true, nombre: true, numeroLineas: true },
     },
     historicoOrigen: {
-      select: { archivoOrigen: true },
+      select: { archivoOrigen: true, anioOrigen: true, noOriginal: true },
     },
   } as const;
 
-  private async mapearDetallesAFilas(detalles: any[]) {
+  private async mapearDetallesAFilas(
+    detalles: any[],
+    opts?: { esSuperAdmin?: boolean }
+  ) {
+    const esSuperAdmin = opts?.esSuperAdmin === true;
     const eliminadoresIds = Array.from(
       new Set(
         detalles
@@ -2324,9 +2518,65 @@ export class InspeccionesService {
           : "";
       }
 
-      return {
-        id: d.id,
-        inspeccionId: d.inspeccionId,
+      const noOriginalRaw = d.historicoOrigen?.noOriginal?.trim() || null;
+      const esLegacy = d.inspeccion.procedencia === "LEGACY";
+      const noOriginalLegacy = esLegacy ? noOriginalRaw : null;
+      const noOriginalLegacyEsNumerico = Boolean(
+        noOriginalLegacy && /^\d+$/.test(noOriginalLegacy)
+      );
+
+      const filaBase: {
+        id?: number;
+        inspeccionId?: number;
+        ref: string;
+        consecutivoTerminal: number | null;
+        serieConsecutivo: string | null;
+        noOriginalLegacy: string | null;
+        noOriginalLegacyEsNumerico: boolean;
+        archivoOrigenLegacy: string | null;
+        anioOrigenLegacy: number | null;
+        folio: string;
+        departamentoAuditoria: string;
+        departamentoAuditoriaCodigo: string;
+        procedencia: string;
+        fecha: Date;
+        lista: string;
+        lote: string;
+        linea: string;
+        lineaCaptura: string | null;
+        lineaResponsable: string | null;
+        modelo: string;
+        descripcion: string | null;
+        horma: string;
+        cliente: string;
+        cantidadLote: number;
+        defDepto: string;
+        defectoId: number;
+        defectoClave: number;
+        defectoNombre: string;
+        clasificacion: string;
+        paresDefectuosos: number;
+        notas: string | null;
+        inspectorId: number;
+        usuario: string;
+        terminal: string | null;
+        terminalId: number | null;
+        lugarDeteccion: string;
+        esDeptoExterno: boolean;
+        nomenclatura: string;
+        departamentosTerminalSnapshot: unknown;
+        eliminadoEn: Date | null;
+        eliminadoPor: number | null;
+        eliminadoPorNombre: string | null;
+        eliminadoMotivo: string | null;
+      } = {
+        ref: d.codigoPublico as string,
+        consecutivoTerminal: d.consecutivoTerminal ?? null,
+        serieConsecutivo: d.serieConsecutivo ?? null,
+        noOriginalLegacy,
+        noOriginalLegacyEsNumerico,
+        archivoOrigenLegacy: esLegacy ? (d.historicoOrigen?.archivoOrigen ?? null) : null,
+        anioOrigenLegacy: esLegacy ? (d.historicoOrigen?.anioOrigen ?? null) : null,
         folio: d.inspeccion.folio,
         departamentoAuditoria: deptoAuditoriaNombre,
         departamentoAuditoriaCodigo: d.inspeccion.departamentoAuditoria.codigo,
@@ -2368,6 +2618,16 @@ export class InspeccionesService {
           : null,
         eliminadoMotivo: d.eliminadoMotivo,
       };
+
+      if (esSuperAdmin) {
+        return {
+          id: d.id as number,
+          inspeccionId: d.inspeccionId as number,
+          ...filaBase,
+        };
+      }
+
+      return filaBase;
     });
   }
 
@@ -2410,10 +2670,10 @@ export class InspeccionesService {
           }),
     ]);
 
-    const items = await this.mapearDetallesAFilas(detalles);
+    const items = await this.mapearDetallesAFilas(detalles, { esSuperAdmin: params.esSuperAdmin });
     const effectiveTotal = esUltimos ? Math.min(30, total) : total;
     const effectiveTotalInspecciones = esUltimos
-      ? new Set(items.map((i) => i.inspeccionId)).size
+      ? new Set(detalles.map((d) => d.inspeccionId)).size
       : totalInspeccionesCount;
     const effectiveTotalPares = esUltimos
       ? items.reduce((acc, i) => acc + (i.paresDefectuosos || 0), 0)
@@ -2452,8 +2712,8 @@ export class InspeccionesService {
         ],
         include: this.includeDetalleFila,
       });
-      const items = await this.mapearDetallesAFilas(detalles);
-      const totalInspecciones = new Set(items.map((i) => i.inspeccionId)).size;
+      const items = await this.mapearDetallesAFilas(detalles, { esSuperAdmin: params.esSuperAdmin });
+      const totalInspecciones = new Set(detalles.map((d) => d.inspeccionId)).size;
       const totalParesDefectuosos = items.reduce((acc, i) => acc + i.paresDefectuosos, 0);
       return {
         items,
@@ -2488,9 +2748,9 @@ export class InspeccionesService {
         prisma.inspeccionDetalle.count({ where }),
       ]);
 
-      const items = await this.mapearDetallesAFilas(detalles);
+      const items = await this.mapearDetallesAFilas(detalles, { esSuperAdmin: params.esSuperAdmin });
       const totalPages = Math.ceil(totalDefectos / limit) || 1;
-      const totalInspecciones = new Set(items.map((i) => i.inspeccionId)).size;
+      const totalInspecciones = new Set(detalles.map((d) => d.inspeccionId)).size;
       const totalParesDefectuosos = items.reduce((acc, i) => acc + i.paresDefectuosos, 0);
 
       return {
@@ -2528,8 +2788,8 @@ export class InspeccionesService {
       offset += BATCH_SIZE;
     }
 
-    const items = await this.mapearDetallesAFilas(todosDetalles);
-    const totalInspecciones = new Set(items.map((i) => i.inspeccionId)).size;
+    const items = await this.mapearDetallesAFilas(todosDetalles, { esSuperAdmin: params.esSuperAdmin });
+    const totalInspecciones = new Set(todosDetalles.map((d) => d.inspeccionId)).size;
     const totalParesDefectuosos = items.reduce((acc, i) => acc + i.paresDefectuosos, 0);
 
     return {

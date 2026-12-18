@@ -230,14 +230,28 @@ model UsuarioPermiso {
 }
 
 // =========================================================================
-// 5. TERMINALES VINCULADAS AL NAVEGADOR
+// 5. TERMINALES VINCULADAS AL NAVEGADOR Y SERIES DE CONSECUTIVO
 // =========================================================================
+
+model ConsecutivoSerie {
+  codigo             String              @id @db.VarChar(40)
+  nombre             String              @db.VarChar(100)
+  ultimoConsecutivo  Int                 @default(0) @map("ultimo_consecutivo") @db.UnsignedInt
+  fechaCreacion      DateTime            @default(now()) @map("fecha_creacion")
+  fechaActualizacion DateTime            @updatedAt @map("fecha_actualizacion")
+
+  terminales         Terminal[]
+  detalles           InspeccionDetalle[]
+
+  @@map("consecutivos_series")
+}
 
 model Terminal {
   id                 Int            @id @default(autoincrement())
   nombre             String         @unique @db.VarChar(60) // ej. PC-CORTE-01, TAB-CALIDAD-02
   credencialHash     String         @unique @map("credencial_hash") @db.VarChar(128)
   departamentoId     Int            @map("departamento_id")
+  serieConsecutivo   String?        @map("serie_consecutivo") @db.VarChar(40)
   estado             EstadoRegistro @default(ACTIVO)
   motivoBloqueo      String?        @map("motivo_bloqueo") @db.VarChar(255)
   fechaRevocacion    DateTime?      @map("fecha_revocacion")
@@ -246,12 +260,14 @@ model Terminal {
   fechaActualizacion DateTime       @updatedAt @map("fecha_actualizacion")
 
   departamento       Departamento        @relation(fields: [departamentoId], references: [id], onDelete: Restrict)
+  serie              ConsecutivoSerie?   @relation(fields: [serieConsecutivo], references: [codigo], onDelete: Restrict, onUpdate: Cascade)
   departamentos      TerminalDepartamento[]
   registrosAuditoria RegistroAuditoria[]
   inspecciones       InspeccionCabecera[]
   codigosRecuperacion TerminalRecuperacionCodigo[]
 
   @@index([departamentoId])
+  @@index([serieConsecutivo])
   @@index([estado])
   @@map("terminales")
 }
@@ -393,12 +409,20 @@ model TipoOperacion {
   @@map("tipos_operacion")
 }
 
+enum UnidadMedida {
+  PARES
+  PIEZAS
+
+  @@map("unidad_medida")
+}
+
 model Linea {
   id                 Int            @id @default(autoincrement())
   tipoOperacionId    Int            @map("tipo_operacion_id")
   codigo             String         @db.VarChar(30)
   nombre             String         @db.VarChar(100)
   descripcion        String?        @db.VarChar(255)
+  unidadMedida       UnidadMedida   @default(PARES) @map("unidad_medida")
   estado             EstadoRegistro @default(ACTIVO)
   creadoPor          Int?           @map("creado_por")
   fechaCreacion      DateTime       @default(now()) @map("fecha_creacion")
@@ -407,10 +431,12 @@ model Linea {
   eliminadoPor       Int?           @map("eliminado_por")
   eliminadoEn        DateTime?      @map("eliminado_en")
 
-  tipoOperacion      TipoOperacion        @relation(fields: [tipoOperacionId], references: [id], onDelete: Restrict)
-  departamentos      DepartamentoLinea[]
-  inspecciones       InspeccionCabecera[]
-  gruposCodificacion GrupoCodificacionDefecto[]
+  tipoOperacion          TipoOperacion                       @relation(fields: [tipoOperacionId], references: [id], onDelete: Restrict)
+  departamentos          DepartamentoLinea[]
+  inspecciones           InspeccionCabecera[]
+  gruposCodificacion     GrupoCodificacionDefecto[]
+  lotes                  ProduccionLote[]
+  configuracionesReporte ConfiguracionReporteDeptoVigencia[]
 
   @@unique([tipoOperacionId, codigo], name: "unique_tipo_linea_codigo")
   @@index([tipoOperacionId])
@@ -581,6 +607,8 @@ model DefectoDepartamento {
 
 model ProduccionLote {
   id                 Int                  @id @default(autoincrement())
+  lineaId            Int                  @default(1) @map("linea_id")
+  origenImportacion  String?              @map("origen_importacion") @db.VarChar(60)
   listaLote          String               @map("lista_lote") @db.VarChar(60)
   lista              String               @db.VarChar(30)
   lote               String               @db.VarChar(30)
@@ -598,13 +626,16 @@ model ProduccionLote {
   eliminadoPor       Int?                 @map("eliminado_por")
   eliminadoEn        DateTime?            @map("eliminado_en")
 
+  linea              Linea                @relation(fields: [lineaId], references: [id], onDelete: Restrict)
   creador            Usuario?             @relation("LoteCreador", fields: [creadoPor], references: [id], onDelete: SetNull)
   actualizador       Usuario?             @relation("LoteActualizador", fields: [actualizadoPor], references: [id], onDelete: SetNull)
   eliminador         Usuario?             @relation("LoteEliminador", fields: [eliminadoPor], references: [id], onDelete: SetNull)
 
   inspecciones       InspeccionCabecera[]
 
-  @@unique([lista, lote], name: "unique_lista_lote")
+  @@unique([lineaId, lista, lote], name: "unique_linea_lista_lote")
+  @@index([lineaId])
+  @@index([origenImportacion])
   @@index([lote])
   @@index([listaLote])
   @@index([lista])
@@ -698,7 +729,10 @@ model InspeccionCabecera {
 
 model InspeccionDetalle {
   id                  Int                        @id @default(autoincrement())
+  codigoPublico       String                     @unique @default(uuid()) @map("codigo_publico") @db.VarChar(36)
   inspeccionId        Int                        @map("inspeccion_id")
+  serieConsecutivo    String?                    @map("serie_consecutivo") @db.VarChar(40)
+  consecutivoTerminal Int?                       @map("consecutivo_terminal") @db.UnsignedInt
   defectoId           Int                        @map("defecto_id")
   defDeptoId          Int                        @map("def_depto_id")
   paresDefectuosos      Int                        @default(1) @map("pares_defectuosos")
@@ -717,11 +751,14 @@ model InspeccionDetalle {
   eliminadoMotivo     String?                    @map("eliminado_motivo") @db.VarChar(255)
 
   inspeccion          InspeccionCabecera         @relation(fields: [inspeccionId], references: [id], onDelete: Cascade)
+  serie               ConsecutivoSerie?          @relation(fields: [serieConsecutivo], references: [codigo], onDelete: Restrict, onUpdate: Cascade)
   defecto             Defecto                    @relation(fields: [defectoId], references: [id], onDelete: Restrict)
   departamentoResponsable Departamento           @relation("DetalleDeptoResponsable", fields: [defDeptoId], references: [id], onDelete: Restrict)
   historicoOrigen     InspeccionHistoricaOrigen? @relation(fields: [historicoOrigenId], references: [id], onDelete: Restrict)
 
+  @@unique([serieConsecutivo, consecutivoTerminal], name: "unique_serie_consecutivo_terminal")
   @@index([inspeccionId])
+  @@index([consecutivoTerminal])
   @@index([defectoId])
   @@index([defDeptoId])
   @@index([defDeptoId, lineaResponsableTexto])
@@ -938,6 +975,7 @@ model ProduccionSemanalDepartamento {
 
 model ConfiguracionReporteDeptoVigencia {
   id                        Int           @id @default(autoincrement())
+  lineaId                   Int           @default(1) @map("linea_id")
   claveDeptoReporte         String        @map("clave_depto_reporte") @db.VarChar(80)
   departamentoId            Int?          @map("departamento_id")
   departamentoCodigoExterno String?       @map("departamento_codigo_externo") @db.VarChar(60)
@@ -954,12 +992,14 @@ model ConfiguracionReporteDeptoVigencia {
   actualizadoPor            Int?          @map("actualizado_por")
   fechaActualizacion        DateTime      @updatedAt @map("fecha_actualizacion")
 
+  linea                     Linea         @relation(fields: [lineaId], references: [id], onDelete: Restrict)
   departamento              Departamento? @relation(fields: [departamentoId], references: [id], onDelete: Restrict)
   creador                   Usuario       @relation("CfgReporteCreador", fields: [creadoPor], references: [id], onDelete: Restrict)
   actualizador              Usuario?      @relation("CfgReporteActualizador", fields: [actualizadoPor], references: [id], onDelete: Restrict)
 
-  @@unique([claveDeptoReporte, vigenteDesdeYearWeek], name: "unique_cfg_clave_vigencia")
-  @@unique([claveDeptoReporte, anioIsoVigencia, semanaIsoVigencia], name: "unique_cfg_clave_anio_semana")
+  @@unique([lineaId, claveDeptoReporte, vigenteDesdeYearWeek], name: "unique_cfg_clave_vigencia", map: "cfg_rep_depto_vig_linea_clave_vig_key")
+  @@unique([lineaId, claveDeptoReporte, anioIsoVigencia, semanaIsoVigencia], name: "unique_cfg_clave_anio_semana", map: "cfg_rep_depto_vig_linea_clave_anio_sem_key")
+  @@index([lineaId])
   @@index([vigenteDesdeYearWeek])
   @@index([departamentoId])
   @@index([creadoPor])

@@ -8,6 +8,7 @@ import {
 import { validate } from "../../middlewares/validate";
 import { terminalsService } from "../auth/services/terminals.service";
 import { terminalsRecoveryService } from "./services/terminals-recovery.service";
+import { consecutivosSeriesService } from "../inspecciones/services/consecutivos-series.service";
 import { permissionsService } from "../auth/services/permissions.service";
 import { securityService } from "../auth/services/security.service";
 import { auditService } from "../audit/services/audit.service";
@@ -21,6 +22,8 @@ import {
   updateTerminalDepartamentosSchema,
   revocarTerminalSchema,
   terminalIdParamSchema,
+  createConsecutivoSerieSchema,
+  updateTerminalSerieSchema,
   solicitarRecuperacionSchema,
   canjearRecuperacionSchema,
   verificarAutorizacionSuperAdminSchema,
@@ -55,6 +58,7 @@ router.get("/estado", async (req, res) => {
           id: terminal.id,
           nombre: terminal.nombre,
           departamentoId: terminal.departamentoId,
+          serieConsecutivo: terminal.serieConsecutivo ?? null,
           departamentoNombre: terminal.departamento.nombre,
           departamentoCodigo: terminal.departamento.codigo,
           numeroLineas: terminal.departamento.numeroLineas,
@@ -123,6 +127,7 @@ router.get(
       const terminalesRaw = await prisma.terminal.findMany({
         include: {
           departamento: { select: { id: true, codigo: true, nombre: true, numeroLineas: true, estado: true } },
+          serie: { select: { codigo: true, nombre: true, ultimoConsecutivo: true } },
           departamentos: {
             where: { activo: true },
             include: {
@@ -167,16 +172,74 @@ router.post(
   validate({ body: createTerminalSchema }),
   async (req, res, next) => {
     try {
-      const { nombre, departamentoId, departamentosIds } = req.body;
+      const { nombre, departamentoId, departamentosIds, serieConsecutivo } = req.body;
       const resultado = await terminalsService.createTerminal({
         nombre: nombre?.trim() || undefined,
         departamentoId: Number(departamentoId),
         departamentosIds: Array.isArray(departamentosIds)
           ? departamentosIds.map(Number)
           : undefined,
+        serieConsecutivo: serieConsecutivo?.trim() || undefined,
         usuarioAuditId: req.user?.usuarioId,
       });
       sendCreated(res, resultado, "Terminal vinculada exitosamente");
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+// Listar catálogo de series lógicas de consecutivo (SUPER_ADMIN)
+router.get(
+  "/series",
+  authenticate,
+  requireRole(["SUPER_ADMIN"]),
+  requirePermission("terminales.consultar"),
+  async (_req, res, next) => {
+    try {
+      const series = await consecutivosSeriesService.listarSeries();
+      sendSuccess(res, series, "Series de consecutivo obtenidas exitosamente");
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+// Crear o actualizar nombre de serie lógica de consecutivo (SUPER_ADMIN)
+router.post(
+  "/series",
+  authenticate,
+  requireRole(["SUPER_ADMIN"]),
+  requirePermission("terminales.gestionar"),
+  validate({ body: createConsecutivoSerieSchema }),
+  async (req, res, next) => {
+    try {
+      const { codigo, nombre } = req.body;
+      const serie = await consecutivosSeriesService.crearOActualizarSerie({ codigo, nombre });
+      sendCreated(res, serie, "Serie de consecutivo registrada exitosamente");
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+// Asignar o cambiar explícitamente la serie de consecutivo de una terminal (SUPER_ADMIN)
+router.patch(
+  "/:id/serie",
+  authenticate,
+  requireRole(["SUPER_ADMIN"]),
+  requirePermission("terminales.gestionar"),
+  validate({ params: terminalIdParamSchema, body: updateTerminalSerieSchema }),
+  async (req, res, next) => {
+    try {
+      const { serieConsecutivo, motivo } = req.body;
+      const actualizada = await terminalsService.updateTerminalSerie({
+        terminalId: Number(req.params.id),
+        serieConsecutivo,
+        motivo,
+        usuarioAuditId: req.user?.usuarioId,
+      });
+      sendSuccess(res, actualizada, "Serie de consecutivo asignada exitosamente a la terminal");
     } catch (error) {
       next(error);
     }

@@ -32,10 +32,12 @@ export class InspeccionesController {
         );
       }
       const motivoVal = req.body?.motivo !== undefined ? String(req.body.motivo).trim() : undefined;
-      const resultado = await inspeccionesService.cancelarDetalleInspeccion(Number(req.params.id), {
+      const esSuperAdmin = alcance?.rolCodigo === "SUPER_ADMIN";
+      const resultado = await inspeccionesService.cancelarDetalleInspeccion(String(req.params.id), {
         usuarioId: req.user!.usuarioId,
         motivo: motivoVal || "Eliminación de defecto en estación",
         terminalPermitidaId: restringidoATerminal ? req.terminal!.id : undefined,
+        esSuperAdmin,
         reqInfo: reqInfoDe(req),
       });
       sendSuccess(res, resultado, "Registro de defecto eliminado exitosamente");
@@ -55,10 +57,12 @@ export class InspeccionesController {
         );
       }
       const motivoVal = req.body?.motivo !== undefined ? String(req.body.motivo).trim() : undefined;
-      const resultado = await inspeccionesService.recuperarDetalleInspeccion(Number(req.params.id), {
+      const esSuperAdmin = alcance?.rolCodigo === "SUPER_ADMIN";
+      const resultado = await inspeccionesService.recuperarDetalleInspeccion(String(req.params.id), {
         usuarioId: req.user!.usuarioId,
         motivo: motivoVal || "Recuperación de defecto en estación",
         terminalPermitidaId: restringidoATerminal ? req.terminal!.id : undefined,
+        esSuperAdmin,
         reqInfo: reqInfoDe(req),
       });
       sendSuccess(res, resultado, "Registro de defecto recuperado exitosamente");
@@ -69,7 +73,18 @@ export class InspeccionesController {
 
   async createInspeccion(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const { lote, lista, loteId, lineaId, lineaTexto, horma, notas, detalles } = req.body;
+      const {
+        lote,
+        lista,
+        loteId,
+        modeloTexto,
+        departamentoAuditoriaId,
+        lineaId,
+        lineaTexto,
+        horma,
+        notas,
+        detalles,
+      } = req.body;
 
       let claveIdempotencia: string | undefined;
       const claveHeader = req.headers["idempotency-key"];
@@ -85,6 +100,8 @@ export class InspeccionesController {
         lote,
         lista,
         loteId,
+        modeloTexto,
+        departamentoAuditoriaId,
         lineaId,
         lineaTexto,
         horma,
@@ -96,13 +113,29 @@ export class InspeccionesController {
         reqInfo: reqInfoDe(req),
       });
 
+      const respuestaPublica = {
+        folio: inspeccion.folio,
+        fechaInspeccion: inspeccion.fechaInspeccion,
+        estado: inspeccion.estado,
+        detalles: Array.isArray(inspeccion.detalles)
+          ? inspeccion.detalles.map((d: any) => ({
+              ref: d.codigoPublico,
+              serieConsecutivo: d.serieConsecutivo ?? null,
+              consecutivoTerminal: d.consecutivoTerminal ?? null,
+              defectoClave: d.defecto?.clave,
+              defectoNombre: d.defecto?.defecto,
+              paresDefectuosos: d.paresDefectuosos,
+            }))
+          : [],
+      };
+
       if (repetida) {
         // Reintento idempotente: misma inspección, sin duplicar registros
         res.setHeader("Idempotent-Replayed", "true");
-        sendSuccess(res, inspeccion, "Inspección ya registrada previamente (reintento idempotente)");
+        sendSuccess(res, respuestaPublica, "Inspección ya registrada previamente (reintento idempotente)");
         return;
       }
-      sendCreated(res, inspeccion, "Inspección registrada exitosamente");
+      sendCreated(res, respuestaPublica, "Inspección registrada exitosamente");
     } catch (error) {
       next(error);
     }
@@ -155,6 +188,7 @@ export class InspeccionesController {
         fechaHasta: q.fechaHasta || undefined,
         soloEliminados: q.soloEliminados === true,
         soloExternos: q.soloExternos === true,
+        esSuperAdmin: alcance.rolCodigo === "SUPER_ADMIN",
       };
     }
 
@@ -215,6 +249,7 @@ export class InspeccionesController {
       fechaHasta: q.fechaHasta || undefined,
       soloEliminados: q.soloEliminados === true,
       soloExternos: q.soloExternos === true,
+      esSuperAdmin: false,
     };
   }
 

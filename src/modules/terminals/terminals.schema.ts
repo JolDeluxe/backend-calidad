@@ -15,6 +15,15 @@ export const createTerminalSchema = z.object({
   departamentosIds: z
     .array(z.coerce.number().int().positive())
     .optional(),
+  serieConsecutivo: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(
+      /^[A-Z0-9_]{2,40}$/,
+      "El código de serie debe tener entre 2 y 40 caracteres (A-Z, 0-9, _)"
+    )
+    .optional(),
 });
 
 // 2. Reasignación de departamento principal de terminal (SUPER_ADMIN)
@@ -81,6 +90,40 @@ export const terminalIdParamSchema = z.object({
     .number({ required_error: "ID de terminal requerido" })
     .int("El ID de terminal debe ser un entero")
     .positive("ID de terminal inválido"),
+});
+
+// 3.1 Alta o actualización de serie lógica de consecutivo (SUPER_ADMIN)
+export const createConsecutivoSerieSchema = z.object({
+  codigo: z
+    .string({ required_error: "El código de serie es obligatorio" })
+    .trim()
+    .toUpperCase()
+    .regex(
+      /^[A-Z0-9_]{2,40}$/,
+      "El código de serie debe tener entre 2 y 40 caracteres (A-Z, 0-9, _)"
+    ),
+  nombre: z
+    .string({ required_error: "El nombre de la serie es obligatorio" })
+    .trim()
+    .min(2, "El nombre de la serie debe tener al menos 2 caracteres")
+    .max(100, "El nombre de la serie no debe exceder 100 caracteres"),
+});
+
+// 3.2 Asignación explícita de serie lógica a una terminal (SUPER_ADMIN)
+export const updateTerminalSerieSchema = z.object({
+  serieConsecutivo: z
+    .string({ required_error: "Debe seleccionar una serie de consecutivo válida" })
+    .trim()
+    .toUpperCase()
+    .regex(
+      /^[A-Z0-9_]{2,40}$/,
+      "El código de serie debe tener entre 2 y 40 caracteres (A-Z, 0-9, _)"
+    ),
+  motivo: z
+    .string()
+    .trim()
+    .max(255, "El motivo no debe exceder los 255 caracteres")
+    .optional(),
 });
 
 // 4.1 Solicitud de código de recuperación OTP (SUPER_ADMIN)
