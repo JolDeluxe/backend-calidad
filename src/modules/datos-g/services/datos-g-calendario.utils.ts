@@ -3,6 +3,7 @@ import {
   getHoyMexicoStr,
   getIsoYearAndWeek,
   getMaxSemanasIsoEnAnio,
+  getPartesFechaMexico,
   getRangoSemanaIsoUtc,
 } from "../../../utils/timezone";
 
@@ -129,5 +130,39 @@ export function resolverSemanaObjetivoJunta(
   return {
     objetivo: ultimaConcluida,
     enCursoPlanta,
+  };
+}
+
+/**
+ * Resuelve la semana operativa por defecto para KPIs y Proyección:
+ * - Si el usuario especifica `(anioIso, semanaIso)`, valida y devuelve esa semana.
+ * - Si no especifica semana:
+ *   - Miércoles (inicio de semana operativa, diaSemanaIso === 3): devuelve la semana operativa ANTERIOR completa.
+ *   - Jueves a martes: devuelve la semana operativa ACTUAL en curso.
+ */
+export function resolverSemanaDefaultKpis(
+  anioIsoParam?: number,
+  semanaIsoParam?: number,
+  now: Date = new Date()
+): {
+  objetivo: SemanaOperativaInfo;
+  enCursoPlanta: SemanaOperativaInfo;
+} {
+  const { diaSemanaIso } = getPartesFechaMexico(now);
+  const res = resolverSemanaObjetivoJunta(anioIsoParam, semanaIsoParam, now);
+
+  if (anioIsoParam !== undefined || semanaIsoParam !== undefined) {
+    return res;
+  }
+
+  // En miércoles se mantiene la semana anterior (res.objetivo === ultimaConcluida)
+  if (diaSemanaIso === 3) {
+    return res;
+  }
+
+  // Jueves a martes: mostrar la semana operativa actual en curso
+  return {
+    objetivo: res.enCursoPlanta,
+    enCursoPlanta: res.enCursoPlanta,
   };
 }

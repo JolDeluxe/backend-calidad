@@ -9,6 +9,7 @@ import {
 } from "../../utils/timezone";
 import {
   desplazarSemanaOperativa,
+  resolverSemanaDefaultKpis,
   resolverSemanaObjetivoJunta,
   type SemanaOperativaInfo,
   validarYObtenerSemanaOperativa,
@@ -112,7 +113,7 @@ export function resolverPeriodoKpis(
   const periodo: PeriodoKpis = params.periodo ?? "semana";
 
   if (periodo === "semana") {
-    const { objetivo, enCursoPlanta } = resolverSemanaObjetivoJunta(
+    const { objetivo, enCursoPlanta } = resolverSemanaDefaultKpis(
       params.anioIso,
       params.semanaIso,
       now

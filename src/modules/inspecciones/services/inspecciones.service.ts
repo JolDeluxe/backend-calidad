@@ -361,6 +361,15 @@ export class InspeccionesService {
       departamentoNombre?: string;
     }>> = {};
 
+    const porDepto: Record<string, Map<number, {
+      clave: number;
+      defecto: string;
+      defectos: number;
+      pares: number;
+      departamentoId?: number;
+      departamentoNombre?: string;
+    }>> = {};
+
     for (const d of detalles) {
       // Resolver la línea real asociada o por defecto BOTA
       const lineaAsociada = d.departamentoResponsable?.lineasAsociadas?.[0]?.linea?.nombre?.trim();
@@ -382,6 +391,26 @@ export class InspeccionesService {
       actual.defectos += 1;
       actual.pares += (d.paresDefectuosos || 0);
       porLinea[lineaNombre].set(clave, actual);
+
+      // Acumular también por departamento para que el filtro por área siempre muestre su Top 10 real
+      const depId = d.defDeptoId || d.departamentoResponsable?.id;
+      if (depId) {
+        const depKey = String(depId);
+        if (!porDepto[depKey]) {
+          porDepto[depKey] = new Map();
+        }
+        const actualDep = porDepto[depKey].get(clave) || {
+          clave,
+          defecto: d.defecto.defecto,
+          defectos: 0,
+          pares: 0,
+          departamentoId: depId,
+          departamentoNombre: d.departamentoResponsable?.nombre || deptoNombresMap.get(depId) || "",
+        };
+        actualDep.defectos += 1;
+        actualDep.pares += (d.paresDefectuosos || 0);
+        porDepto[depKey].set(clave, actualDep);
+      }
     }
 
     // 3. Defectos encontrados en otros departamentos (fuga interdepartamental de calidad)
@@ -477,6 +506,21 @@ export class InspeccionesService {
     for (const [lin, map] of Object.entries(porLinea)) {
       topSemanal[lin] = Array.from(map.values())
         .sort((a, b) => b.defectos - a.defectos)
+        .slice(0, 10);
+    }
+
+    const topSemanalPorDepto: Record<string, Array<{
+      clave: number;
+      defecto: string;
+      defectos: number;
+      pares: number;
+      departamentoId?: number;
+      departamentoNombre?: string;
+    }>> = {};
+
+    for (const [depKey, map] of Object.entries(porDepto)) {
+      topSemanalPorDepto[depKey] = Array.from(map.values())
+        .sort((a, b) => b.pares - a.pares || b.defectos - a.defectos)
         .slice(0, 10);
     }
 
@@ -595,6 +639,7 @@ export class InspeccionesService {
       totalParesCruzados,
       totalTiposCruzados: mapaDefectosCruzados.size,
       topSemanal,
+      topSemanalPorDepto,
       topModelos,
       topModelosPorDepto,
     };
@@ -2828,8 +2873,9 @@ export class InspeccionesService {
       conditions.push(Prisma.sql`d.eliminado_en IS NULL AND c.eliminado_en IS NULL`);
     }
 
-    // Regla crítica: nunca considerar registros con fechas futuras
-    conditions.push(Prisma.sql`c.fecha_inspeccion < ${finHoyUtc} AND c.fecha_inspeccion <= NOW()`);
+    // Regla crítica: nunca considerar registros con fechas futuras (fecha_inspeccion se guarda en UTC)
+    const ahoraUtc = new Date();
+    conditions.push(Prisma.sql`c.fecha_inspeccion < ${finHoyUtc} AND c.fecha_inspeccion <= ${ahoraUtc}`);
 
     // Alcance departamental del usuario
     if (params.departamentosPermitidosIds && params.departamentosPermitidosIds.length > 0) {

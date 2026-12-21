@@ -46,6 +46,15 @@ router.get(
   (req, res, next) => inspeccionesController.getDashboardMetricas(req, res, next)
 );
 
+// Resumen semanal agregado para la terminal autenticada del inspector (solo lectura, sin registros individuales)
+router.get(
+  "/resumen-semanal-terminal",
+  requireRole(["INSPECTOR", "INSPECTOR_ADMIN"]),
+  requireTerminal,
+  requirePermission("defectos.consultar_propios"),
+  (req, res, next) => inspeccionesController.getResumenSemanalTerminal(req, res, next)
+);
+
 // Registrar nueva inspección de defectos:
 // 1. Debe estar autenticado (authenticate a nivel de router).
 // 2. Exclusivo para roles INSPECTOR e INSPECTOR_ADMIN: Se bloquea explícitamente a SUPER_ADMIN, ADMIN y COORD.

@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from "express";
 import { inspeccionesService } from "./services/inspecciones.service";
+import { obtenerResumenSemanalTerminal } from "./services/resumen-semanal-terminal.service";
 import { sendSuccess, sendCreated } from "../../utils/response";
 import { ForbiddenError, BadRequestError } from "../../utils/errors";
 import { idempotencyKeySchema } from "./inspecciones.schema";
@@ -17,6 +18,34 @@ export class InspeccionesController {
     try {
       const metricas = await inspeccionesService.getDashboardMetricas(req.query as any);
       sendSuccess(res, metricas, "Métricas del dashboard obtenidas exitosamente");
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * Resumen semanal agregado exclusivo para la terminal autenticada del inspector.
+   * Ignora cualquier parámetro terminalId/departamentoId enviado por query o body.
+   */
+  async getResumenSemanalTerminal(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.terminal?.id) {
+        throw new ForbiddenError(
+          "Acceso denegado: se requiere una terminal física vinculada y activa para consultar el resumen semanal."
+        );
+      }
+
+      const resumen = await obtenerResumenSemanalTerminal({
+        terminal: {
+          id: req.terminal.id,
+          nombre: req.terminal.nombre,
+          departamentoId: req.terminal.departamentoId,
+          departamentosIds: req.terminal.departamentosIds ?? [req.terminal.departamentoId],
+          lugarDeteccion: req.terminal.lugarDeteccion ?? req.terminal.nombre,
+        },
+      });
+
+      sendSuccess(res, resumen, "Resumen semanal de terminal obtenido exitosamente");
     } catch (error) {
       next(error);
     }
